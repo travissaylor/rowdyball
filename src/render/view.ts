@@ -100,7 +100,7 @@ export class View {
   private dress(p: Player, t: Team, glove: 0 | 1 | -1) {
     const f = this.fig; Object.assign(f, blank()); f.h = p.look.h; f.w = p.look.w; f.jersey = this.C(t.c1); f.trim = this.C(t.c2); f.pants = this.C(t.c3); f.skin = this.C(SKINS[p.look.skin]); f.hair = this.C(HAIRS[p.look.hair]); f.beard = p.look.beard; f.hat = t.hat; f.glove = glove; f.squash = 1; return f;
   }
-  private put(f: Fig, ruckus: boolean, sh = 0.62) { this.figs.draw(f); this.blob(f.x, f.z, sh * f.w); if (ruckus && Math.random() < 0.13) this.fx.spark(f.x, f.y, f.z, inkUniforms.uGlow.value.getStyle()); }
+  private put(f: Fig, ruckus: boolean, sh = 0.62) { this.figs.draw(f); this.blob(f.x, f.z, sh * f.w); if (ruckus && f.z < 1 && Math.random() < 0.13) this.fx.spark(f.x, f.y, f.z, inkUniforms.uGlow.value.getStyle()); }
   private nSh = 0; private mm = new THREE.Matrix4();
   private blob(x: number, z: number, r: number) { if (this.nSh < 24) this.shadow.setMatrixAt(this.nSh++, this.mm.makeScale(r, 1, r * 0.85).setPosition(x + 0.1, 0.035 + this.nSh * 0.0004, z)); }
   private runPh(o: object, sp: number, dt: number) { const p = (this.phase.get(o) ?? 0) + sp * dt * 1.55; this.phase.set(o, p); return p; }

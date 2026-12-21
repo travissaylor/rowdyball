@@ -92,7 +92,6 @@ export class Match {
       stats: Array.from({ length: 9 }, () => ({ ab: 0, h: 0, hr: 0, k: 0, bb: 0, r: 0, rbi: 0 })),
     });
     this.teams = [mk(o.away), mk(o.home)];
-    if (this.o.mode === 'practice') this.board.half = this.o.drill === 'bat' ? 0 : 1;
     if (this.o.mode === 'derby') for (const t of this.teams) t.order = t.team.lineup.reduce((b, p, i, a) => (p.pow > a[b].pow ? i : b), 0); // send up the slugger
     this.setDefense(); this.setBatter();
   }
@@ -223,10 +222,11 @@ export class Match {
     // pitching side
     this.pitchAim.x = clamp(this.pitchAim.x + dp.x * 1.5 * DT, -0.52, 0.52);
     this.pitchAim.y = clamp(this.pitchAim.y + dp.y * 1.6 * DT, 0.3, 1.55);
+    if (this.fungo) this.pitchAim = { x: 0, y: ZONE.cy };
     if (this.phase === 'ready') {
       if (this.pt < 24) return;
       if (this.pressed(d, 'back') && this.o.mode === 'game' && this.runners.length) { this.pickoff(); return; }
-      if (this.o.mode === 'derby') { if (this.pt > 50) { this.pick = { id: 'heater', btn: 's', brush: false, released: 30 }; this.go('windup'); } return; }
+      if (this.o.mode === 'derby' || this.fungo) { if (this.pt > 50) { this.pick = { id: 'heater', btn: 's', brush: false, released: 30 }; this.go('windup'); } return; }
       const set = this.pitcher.pitches;
       const btn = (['s', 'e', 'w', 'n'] as const).find((k) => this.pressed(d, k));
       if (btn) this.pick = { id: set[{ s: 0, e: 1, w: 2, n: 3 }[btn]], btn, brush: false, released: 0 };
@@ -256,12 +256,12 @@ export class Match {
   }
 
   private release(grade: Pitch['grade']) {
-    const pl = this.pitcher, T0 = [0.98, 0.8, 0.68][this.o.difficulty], pk = this.pick!, info = PITCH_INFO[pk.id], t = this.defT, derby = this.o.mode === 'derby';
+    const t2 = this.batT, pl = this.pitcher, T0 = [0.98, 0.8, 0.68][this.o.difficulty], pk = this.pick!, info = PITCH_INFO[pk.id], t = this.defT, derby = this.o.mode === 'derby';
     const nasty = !derby && !pk.brush && this.pads[this.def].boost && this.spend(this.def, COST.nasty);
     const tired = clamp((35 - t.arm) / 35, 0, 1);
     const hand = pl.arm_ === 'R' ? 1 : -1;
     let sig = grade === 'painted' ? 0.025 : grade === 'ok' ? 0.05 + (10 - pl.ctl) * 0.009 : 0.13;
-    sig *= 1 + tired * 0.8; if (derby) sig = 0.02;
+    sig *= 1 + tired * 0.8; if (derby) sig = 0.02; // the contest starts as a lob and tightens with every homer
     const target = derby ? { x: this.rng.range(-0.16, 0.16), y: ZONE.cy + this.rng.range(-0.18, 0.2) } : { ...this.pitchAim };
     if (grade === 'sloppy') { target.x *= 0.5; target.y = ZONE.cy + (target.y - ZONE.cy) * 0.5; }
     target.x += this.rng.gauss(sig); target.y = Math.max(0.2, target.y + this.rng.gauss(sig));
@@ -269,7 +269,7 @@ export class Match {
     const pw = 0.75 + pl.junk * 0.045, mv = pw * (nasty ? 1.45 : 1) * (t.ruckus ? 1.15 : 1) * (1 - tired * 0.35);
     let time = T0 * info.time * (1.07 - pl.heat * 0.014) * (nasty ? 0.86 : 1) * (t.ruckus ? 0.95 : 1) * (1 + tired * 0.12);
     if (pk.brush) time = T0 * 0.95;
-    if (derby) time = 0.95;
+    if (derby) time = Math.max(0.55, 0.95 - t2.derby * 0.018);
     const T = Math.max(26, Math.round(time * 60));
     this.pitch = { id: pk.id, from: { x: -0.55 * hand, y: 2.05, z: 14.4 }, target, bx: pk.brush || derby ? 0 : info.bx * hand * mv, by: pk.brush || derby ? 0 : info.by * mv, k: info.k, T, t: 0, nasty, brush: pk.brush, grade, hand };
     this.repeat = this.lastPitch === pk.id ? this.repeat + 1 : 0; this.lastPitch = pk.id;
@@ -290,10 +290,21 @@ export class Match {
     return { x, y, z };
   }
 
+  /** The fielding drill serves up a ball in play every time, so nobody has to pitch or wait out a count. */
+  get fungo() { return this.o.mode === 'practice' && this.o.drill === 'field'; }
+  private stepFungo(p: Pitch) {
+    if (p.t === p.T - 5) { this.swing = { kind: 'contact', t0: p.t, pass: p.T, wallop: false, done: true }; this.emit('swing', { q: 0, s: 'contact' }); }
+    if (p.t < p.T) return;
+    const r = this.rng, fly = r.chance(0.4), ev = fly ? r.range(24, 37) : r.range(20, 34);
+    this.launch(ev, r.range(-40, 40) * Math.PI / 180, (fly ? r.range(24, 48) : r.range(-12, 11)) * Math.PI / 180, 0.6, false);
+    this.emit('crack', { q: 0.6, n: ev, s: 'contact', x: this.ball.p.x, y: this.ball.p.y, z: this.ball.p.z, side: this.bat });
+  }
+
   private stepPitch() {
     const p = this.pitch!, b = this.bat, bp = this.pads[b];
     this.commonAtBat(); p.t++;
     this.ball.p = this.pitchPos(p.t);
+    if (this.fungo) { this.stepFungo(p); return; }
     for (const r of this.runners) if (r.goal !== r.p) this.moveRunner(r);
     if (!this.swing && this.duck <= 0) {
       if (this.pressed(b, 'back')) { this.duck = 40; this.emit('duck', { side: b }); }
@@ -316,8 +327,9 @@ export class Match {
 
   private eff() {
     const h = this.isHuman(this.bat), d = this.o.difficulty, t = this.batT;
-    const w = (h ? [1.5, 1.22, 1][d] : 1) * (0.84 + 0.03 * this.batter.con) * (t.ruckus ? 1.15 : 1) * (this.rattled ? 0.78 : 1);
-    return { win: w, rad: w, mag: h ? [0.6, 0.4, 0.15][d] : 0 };
+    const tight = this.o.mode === 'derby' ? Math.max(0.4, 1 - t.derby * 0.035) : 1;
+    const w = tight * (h ? [1.5, 1.15, 0.95][d] : 1) * (0.84 + 0.03 * this.batter.con) * (t.ruckus ? 1.15 : 1) * (this.rattled ? 0.78 : 1);
+    return { win: w, rad: w, mag: h ? [0.6, 0.4, 0.2][d] * tight : 0 };
   }
   timingWindow(kind: 'contact' | 'power') { return (kind === 'contact' ? 0.1 : 0.074) * this.eff().win; }
 

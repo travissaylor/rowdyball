@@ -16,7 +16,7 @@ const DT = 1 / 60, canvas = document.getElementById('game') as HTMLCanvasElement
 const input = new Input(), sound = new Sound(), hud = new Hud(ui, input);
 
 class Game {
-  view = new View(canvas); match!: Match; start: Start | null = null; players: (0 | 1)[] = []; attract = true; paused = false;
+  view = new View(canvas); match!: Match; start: Start | null = null; players: (0 | 1)[] = []; attract = true; paused = false; /** Test hooks, reachable only with ?debug. */ speed = 1; onTick: (() => void) | null = null;
   private acc = 0; private freeze = 0; private slow = 0; private last = 0; private slowFrames = 0; private frames = 0; private auto = 1; private coach = 0; private hold = 0; private ended = false; menus: Menus;
   constructor() {
     this.menus = new Menus(ui, {
@@ -61,15 +61,15 @@ class Game {
   private padPress(i: number) { sound.start(); const m = this.menus; if (m.screen === 'none') { if (i === 9) this.pause(); return; } if (i === 0) m.click(); else if (i === 1 || i === 9) m.back(); else if (i >= 12) { const d = [[0, -1], [0, 1], [-1, 0], [1, 0]][i - 12]; if (d) m.move(d[0], d[1]); } }
 
   roles(): [Role, Role] {
-    const m = this.match, f = (s: Side): Role => { switch (m.phase) { case 'ready': case 'windup': case 'pitch': return s === m.bat ? 'bat' : m.o.mode === 'derby' ? 'none' : 'pitch'; case 'live': return m.o.mode === 'derby' ? 'none' : s === m.bat ? 'run' : 'field'; default: return 'none'; } }; return [f(0), f(1)];
+    const m = this.match, f = (s: Side): Role => { switch (m.phase) { case 'ready': case 'windup': case 'pitch': return s === m.bat ? 'bat' : m.o.mode === 'derby' || m.fungo ? 'none' : 'pitch'; case 'live': return m.o.mode === 'derby' ? 'none' : s === m.bat ? 'run' : 'field'; default: return 'none'; } }; return [f(0), f(1)];
   }
 
   // ---------------------------------------------------------------- loop
   private loop = (t: number) => {
     requestAnimationFrame(this.loop); const raw = (t - this.last) / 1000; this.last = t; const dt = Math.min(0.1, Math.max(0, raw)); input.poll(); this.watchSpeed(raw);
     if (!this.paused && !(this.menus.screen !== 'none' && !this.attract)) {
-      const roles = this.roles(); this.acc += dt * (this.slow > 0 ? 0.34 : 1); if (this.slow > 0) this.slow -= dt; let n = 0;
-      while (this.acc >= DT) { this.acc -= DT; if (this.freeze > 0) { this.freeze--; continue; } if (++n > 6) { this.acc = 0; break; } this.view.capture(); this.match.step(input.read(roles, this.players)); input.consumed(); if (this.match.events.length) { this.view.onEvents(this.match.events); if (!this.attract) for (const e of this.match.events) this.direct(e); } }
+      const roles = this.roles(); this.acc += dt * this.speed * (this.slow > 0 ? 0.34 : 1); if (this.slow > 0) this.slow -= dt; let n = 0;
+      while (this.acc >= DT) { this.acc -= DT; if (this.freeze > 0) { this.freeze--; continue; } if (++n > 6 * this.speed) { this.acc = 0; break; } this.onTick?.(); this.view.capture(); this.match.step(input.read(roles, this.players)); input.consumed(); if (this.match.events.length) { this.view.onEvents(this.match.events); if (!this.attract) for (const e of this.match.events) this.direct(e); } }
       if (this.match.phase === 'final' && !this.ended) { this.ended = true; this.hold = this.attract ? 1 : 3.4; } if (this.ended && this.hold > 0) { this.hold -= dt; if (this.hold <= 0) { if (this.attract) this.demo(); else this.finish(); } }
       this.view.render(this.freeze > 0 ? 1 : this.acc / DT, this.freeze > 0 ? dt * 0.15 : dt * (this.slow > 0 ? 0.34 : 1), { human: this.match.o.human, two: this.players.length > 1, hints: store.settings.hints });
       if (!this.attract) { hud.update(this.match, dt, { roles, players: this.players, device: input.device, hints: store.settings.hints, view: this.view, pads: input.gamepads().length }); if (this.coach < 5) this.teach(); }
@@ -119,9 +119,9 @@ class Game {
   /** First-game coaching: one tip at a time, gone once it has been used. */
   private teach() {
     const m = this.match, me = this.players[0]; if (this.players.length !== 1 || m.o.mode === 'derby' && this.coach > 1) return; const t = input.device === 'touch', K = (k: string, w: string) => (t ? `<b>${w}</b>` : input.device === 'pad' ? `<kbd>${{ K: 'A', L: 'B', WASD: 'STICK', SPACE: 'RB' }[k] ?? k}</kbd>` : `<kbd>${k}</kbd>`);
-    const bat = m.bat === me && (m.phase === 'ready' || m.phase === 'windup' || m.phase === 'pitch'), pit = m.def === me && (m.phase === 'ready' || m.phase === 'windup') && m.o.mode !== 'derby', fld = m.def === me && m.phase === 'live'; if (store.records.games > 2) { this.coach = 9; hud.tip(''); return; }
+    const bat = m.bat === me && (m.phase === 'ready' || m.phase === 'windup' || m.phase === 'pitch'), pit = m.def === me && (m.phase === 'ready' || m.phase === 'windup') && m.o.mode !== 'derby' && !m.fungo, fld = m.def === me && m.phase === 'live'; if (store.records.games > 2) { this.coach = 9; hud.tip(''); return; }
     if (bat && this.coach === 0) { hud.tip(`Steer your sight onto the red dot with ${K('WASD', 'the stick')}. Hit ${K('K', 'Swing')} as the red ring closes.`); if (m.live || m.pitches > 5) this.coach = 1; } else if (bat && this.coach === 1 && m.pitches > 5) { hud.tip(`${K('L', 'Power')} swings for the fence. It needs better timing.`); if (m.pitches > 8) this.coach = 2; }
-    else if (pit && m.pitches < 400 && this.coach < 4) { hud.tip(`Move the yellow cross, then pick a pitch. Let go in the yellow zone for a perfect one.`); this.hold ||= 0; if (m.phase === 'windup') this.pitTips++; if (this.pitTips > 120) this.coach = 4; } else if (fld && this.coach === 4 && m.live?.kind === 'hit') { hud.tip(`Your player chases by himself. Press the button for a base to throw there.`); if (m.live.throwTo >= 0) this.coach = 5; } else hud.tip('');
+    else if (pit && m.pitches < 400 && this.coach < 4) { hud.tip(`Move the yellow cross, then pick a pitch. Let go in the yellow zone for a perfect one.`); this.hold ||= 0; if (m.phase === 'windup') this.pitTips++; if (this.pitTips > 120) this.coach = 4; } else if (fld && (this.coach === 4 || m.fungo) && m.live?.kind === 'hit') { hud.tip(`Your player chases without help. Press the button for a base to throw there.`); if (m.live.throwTo >= 0) this.coach = 5; } else hud.tip('');
     if (this.coach >= 5) hud.tip('');
   }
   private pitTips = 0;

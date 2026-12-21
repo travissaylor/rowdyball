@@ -22,7 +22,7 @@ export function labels(m: Match, side: Side, role: Role): Partial<Record<Btn | '
 }
 
 export class Hud {
-  root: HTMLElement; private cache = new Map<HTMLElement, string>(); private calls: { t: string; s: string; c: string; d: number }[] = []; private callT = 0; private capT = 0; private fbAt = -1; private dots: SVGCircleElement[]; private el: Record<string, HTMLElement> = {}; private touchKey = '';
+  root: HTMLElement; private cache = new Map<HTMLElement, string>(); private calls: { t: string; s: string; c: string; d: number }[] = []; private callT = 0; private capT = 0; private fbAt = -1; private dots: SVGCircleElement[]; private el: Record<string, HTMLElement> = {}; private touchKey = ''; private lastRole = ''; private lastOrder = -1;
   onPause: () => void = () => {};
   constructor(parent: HTMLElement, private input: Input) {
     this.root = document.createElement('div'); this.root.id = 'hud'; this.root.hidden = true;
@@ -41,8 +41,10 @@ export class Hud {
     const move = (e: PointerEvent) => { const R = 46; let dx = (e.clientX - ox) / R, dy = (e.clientY - oy) / R; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } const dead = l < 0.18 ? 0 : 1; t.x = dx * dead; t.y = -dy * dead; nub.style.transform = `translate(${dx * R}px,${dy * R}px)`; };
     pad.addEventListener('pointerdown', (e) => { if ((e.target as HTMLElement).closest('.tb') || id >= 0) return; id = e.pointerId; const r = st.getBoundingClientRect(); ox = r.left + r.width / 2; oy = r.top + r.height / 2; if (Math.hypot(e.clientX - ox, e.clientY - oy) > r.width) { ox = e.clientX; oy = e.clientY; } pad.setPointerCapture(id); move(e); e.preventDefault(); });
     pad.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e); }); const up = (e: PointerEvent) => { if (e.pointerId !== id) return; id = -1; t.x = t.y = 0; nub.style.transform = ''; }; pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
-    for (const b of pad.querySelectorAll<HTMLElement>('.tb')) { const k = b.dataset.b as Btn; const on = (v: boolean) => (e: Event) => { e.preventDefault(); e.stopPropagation(); this.input.press(k, v); b.classList.toggle('on', v); }; b.addEventListener('pointerdown', (e) => { on(true)(e); }); for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, on(false)); b.addEventListener('contextmenu', (e) => e.preventDefault()); }
+    for (const b of pad.querySelectorAll<HTMLElement>('.tb')) { const k = b.dataset.b as Btn; if (k === 'boost') { b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.arm(!t.boost); }); continue; } // tap to arm, so it needs no third thumb
+      const on = (v: boolean) => (e: Event) => { e.preventDefault(); e.stopPropagation(); this.input.press(k, v); b.classList.toggle('on', v); }; b.addEventListener('pointerdown', (e) => { on(true)(e); }); for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, on(false)); b.addEventListener('contextmenu', (e) => e.preventDefault()); }
   }
+  private arm(on: boolean) { this.input.touch.boost = on; $(this.el.touch, '.tb-boost').classList.toggle('on', on); }
   private set(e: HTMLElement, v: string, html = false) { if (this.cache.get(e) !== v) { this.cache.set(e, v); if (html) e.innerHTML = v; else e.textContent = v; } }
   private cls(e: HTMLElement, c: string, on: boolean) { if (e.classList.contains(c) !== on) e.classList.toggle(c, on); }
 
@@ -53,7 +55,7 @@ export class Hud {
   }
   call(t: string, s = '', c = 'yel', d = 1.1) { this.calls = this.calls.slice(-1); this.calls.push({ t, s, c, d }); if (this.callT > 0.45) this.callT = 0.45; }
   caption(s: string) { if (!s) return; this.set($(this.el.caption, 'span'), s); this.capT = 2.6 + s.length * 0.025; }
-  tip(s: string) { this.set(this.el.tip, s, true); this.cls(this.el.tip, 'show', !!s); }
+  tip(s: string) { this.set(this.el.tip, s, true); this.cls(this.el.tip, 'show', !!s); this.cls(this.root, 'tipping', !!s); }
 
   update(m: Match, dt: number, o: { roles: [Role, Role]; players: (0 | 1)[]; device: Device; hints: boolean; view: View; pads: number }) {
     const b = m.board, derby = m.o.mode === 'derby', prac = m.o.mode === 'practice';
@@ -73,7 +75,7 @@ export class Hud {
       const q = m.pitcher; this.set($(pc, '.ct'), `<small>Pitching ${q.arm_ === 'L' ? 'lefty' : 'righty'}</small><b>${q.name}</b>`, true); this.set($(pc, '.cs'), `${bar('Heat', q.heat)}${bar('Junk', q.junk)}${bar('Ctl', q.ctl)}<span class="arm"><em>Arm</em><i style="--v:${Math.round(m.defT.arm / 10)}"></i></span>`, true); pc.style.setProperty('--c', m.defT.team.c1);
     }
     // release meter for a human pitcher
-    const meter = m.phase === 'windup' && o.players.includes(m.def) && !m.pick?.brush && !derby; this.cls(this.el.meter, 'show', meter); if (meter) $(this.el.meter, 'i').style.left = `${Math.min(100, ((m.pick?.released || m.pt) / (RELEASE_TICK * 1.47)) * 100)}%`;
+    const meter = m.phase === 'windup' && o.players.includes(m.def) && !m.pick?.brush && !derby && !m.fungo; this.cls(this.el.meter, 'show', meter); if (meter) $(this.el.meter, 'i').style.left = `${Math.min(100, ((m.pick?.released || m.pt) / (RELEASE_TICK * 1.47)) * 100)}%`;
     // timing feedback
     const fb = m.feedback; if (fb && fb.at !== this.fbAt && o.players.includes(m.bat)) { this.fbAt = fb.at; const e = this.el.feedback; this.set($(e, 'b'), fb.grade); $(e, '.fbar i').style.left = `${50 + Math.max(-48, Math.min(48, fb.timing * 380))}%`; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); }
     // callouts
@@ -82,6 +84,7 @@ export class Hud {
     // control labels
     const touch = o.device === 'touch' && o.players.length === 1; this.cls(this.el.touch, 'show', touch); this.cls(this.root, 'istouch', touch);
     const me = o.players[0], role = o.players.length ? o.roles[me] : 'none', cap = (i: number) => (o.device === 'pad' && o.players.length === 1 ? KEYCAPS.pad : o.players.length === 1 ? KEYCAPS.solo : (o.pads >= 2 || (o.pads === 1 && i === 1) ? KEYCAPS.pad : i ? KEYCAPS.p2 : KEYCAPS.p1));
+    if (touch && (role !== this.lastRole || m.batT.order !== this.lastOrder)) { this.lastRole = role; this.lastOrder = m.batT.order; this.arm(false); }
     if (touch) { const l = labels(m, me, role), k = JSON.stringify(l) + role; if (k !== this.touchKey) { this.touchKey = k; for (const e of this.el.touch.querySelectorAll<HTMLElement>('.tb')) { const t = l[e.dataset.b as Btn]; $(e, 'span').textContent = (t ?? '').replace('+ ', ''); e.classList.toggle('off', !t); } } }
     for (const i of [0, 1]) { const e = $(this.root, i ? '.h2' : '.h1'), s = o.players[i], r = s === undefined ? 'none' : o.roles[s], show = o.hints && !touch && s !== undefined && r !== 'none'; this.cls(e, 'show', show); if (!show) continue; const l = labels(m, s, r), K = cap(i); this.set(e, `${o.players.length > 1 ? `<b class="who">${m.teams[s].team.abbr}</b>` : ''}${(['move', 's', 'e', 'w', 'n', 'boost', 'go', 'back'] as const).filter((k) => l[k]).map((k) => `<span><kbd>${K[k]}</kbd>${l[k]}</span>`).join('')}`, true); }
     this.cls(this.root, 'duo', o.players.length > 1);

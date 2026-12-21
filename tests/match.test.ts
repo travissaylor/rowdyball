@@ -53,4 +53,12 @@ describe('the engine', () => {
   it('keeps every struck ball inside the park or over a wall', () => {
     for (const park of PARKS) for (let a = -180; a < 180; a += 9) for (const up of [0.05, 0.4, 0.9]) { const s = 48, b: Ball = { p: { x: 0, y: 1, z: 0 }, v: { x: Math.sin(a * Math.PI / 180) * Math.cos(up) * s, y: Math.sin(up) * s, z: Math.cos(a * Math.PI / 180) * Math.cos(up) * s }, spin: 0, bounces: 0, over: null, rolling: false }; const path = predict(b, park, park.wind, 0, 900), e = path[path.length - 1]; expect(Math.hypot(e.x, e.z), `${park.id} ${a}`).toBeLessThan(135); }
   });
+  it('puts the player on the right side of each drill', () => {
+    const drill = (d: 'bat' | 'pitch' | 'field') => new Match(opts({ mode: 'practice', drill: d, human: [d === 'bat', d !== 'bat'] }));
+    expect(drill('bat').isHuman(drill('bat').bat)).toBe(true); for (const d of ['pitch', 'field'] as const) expect(drill(d).isHuman(drill(d).def)).toBe(true);
+    const m = drill('field'); let balls = 0; for (let i = 0; i < 6000; i++) { m.step(none()); if (m.events.some((e) => e.t === 'crack')) balls++; } expect(balls).toBeGreaterThan(5); expect(m.timeouts).toBe(0);
+  });
+  it('ends a home run contest with a winner', () => {
+    for (const d of [0, 1, 2] as const) { const m = new Match(opts({ seed: 5 + d, mode: 'derby', difficulty: d, innings: 1 })); for (let i = 0; i < 90000 && m.phase !== 'final'; i++) m.step(none()); expect(m.phase).toBe('final'); expect(m.teams[0].derby).not.toBe(m.teams[1].derby); expect(Math.max(m.teams[0].derby, m.teams[1].derby)).toBeLessThan(40); }
+  });
 });
