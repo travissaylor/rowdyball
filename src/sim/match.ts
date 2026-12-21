@@ -391,8 +391,10 @@ export class Match {
     this.emit('hbp', { side: s, name: this.batter.name });
     t.mischief = Math.max(0, t.mischief - 35); t.warnings++; this.gain(this.bat, 30); this.racket(this.bat);
     const st = this.batT.stats[this.batT.order % 9]; st.bb++;
-    this.resultText = t.warnings % 2 === 0 ? 'EJECTED' : 'BEANED';
-    if (t.warnings % 2 === 0) { t.reliever = !t.reliever; t.arm = 85; this.emit('ejected', { side: s }); this.fielders[0].pl = this.pitcher; }
+    const second = t.warnings % 2 === 0, out = second && !t.reliever;
+    if (second && !out) t.mischief = 0; // nobody left in the bullpen, so the price is the whole meter
+    this.resultText = out ? 'EJECTED' : 'BEANED';
+    if (out) { t.reliever = true; t.arm = 85; this.emit('ejected', { side: s }); this.fielders[0].pl = this.pitcher; }
     this.awardFirst();
   }
 

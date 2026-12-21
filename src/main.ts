@@ -52,6 +52,7 @@ class Game {
   resume() { this.paused = false; this.menus.close(); sound.music(this.match.o.mode === 'derby' ? 'derby' : 'game'); input.consumed(); }
 
   private key(c: string, e: KeyboardEvent) {
+    if (e.repeat && (c === 'Escape' || c === 'KeyP')) return; // holding pause must not flicker it
     const m = this.menus; if (m.screen !== 'none') {
       const d: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (d[c]) { m.move(...d[c]); e.preventDefault(); } else if (c === 'Escape') m.back(); else if (c === 'Space' && !(document.activeElement instanceof HTMLButtonElement)) e.preventDefault(); return;

@@ -49,6 +49,11 @@ describe('live play', () => {
   it('gives the batter first and costs the pitcher when a brushback hits him', () => {
     const m = new Match(opts({ human: [true, true] })), pads = none(); for (let i = 0; i < 220 && m.phase !== 'ready'; i++) m.step(none()); for (let i = 0; i < 30; i++) m.step(none()); const before = m.teams[1].mischief; pads[1].go = true; m.step(pads); for (let i = 0; i < 200 && !m.bases[0]; i++) m.step(none()); expect(m.bases[0]).toBeTruthy(); expect(m.teams[1].mischief).toBeLessThan(before);
   });
+  it('never brings an ejected starter back', () => {
+    const m = new Match(opts({ human: [true, true] })), arms: string[] = [], pads = none(); pads[1].go = true;
+    for (let i = 0; i < 9000 && m.teams[1].warnings < 4; i++) { const n = m.teams[1].warnings; m.step(i % 2 ? pads : none()); if (m.teams[1].warnings > n) arms.push(m.pitcher.name); }
+    const [starter, relief] = [m.teams[1].team.lineup.find((p) => p.pos === 'P')!.name, m.teams[1].team.reliever.name]; expect(arms).toEqual([starter, relief, relief, relief]);
+  });
 });
 
 describe('the engine', () => {
