@@ -90,10 +90,10 @@ function fielding(m: Match, s: Side, pad: Pad) {
     b.wait = 0;
     const f = m.fielders[m.sel]; if (!f || f.act !== 'run' || l.throwTo >= 0) return;
     // Would a dive or leap get there when running will not?
-    const off = m.tick - l.pathT;
+    const off = m.tick - l.pathT, w = m.wallNear(f.x, f.z);
     for (let i = off; i < Math.min(l.path.length, off + 16); i++) {
       const p = l.path[i], dist = Math.hypot(p.x - f.x, p.z - f.z), n = i - off;
-      const high = p.y > 2.6 && p.y < (m.wallDist(f.x, f.z) < 3.2 ? 5.9 : 3.8) && dist < 2 && n >= 8 && n <= 16;
+      const high = p.y > 2.6 && p.y < (w.d < 3.2 ? w.h + 3.2 : 3.8) && dist < 2.3 && n >= 8 && n <= 16;
       const low = p.y < 1.7 && dist > 1.6 + n * 0.16 && dist < 2 + n * 0.2 && n >= 4 && n <= 14;
       if (high || low) { if (m.rng.chance(high ? [0.12, 0.3, 0.5][d] : [0.02, 0.05, 0.1][d])) pad.go = true; break; }
     }

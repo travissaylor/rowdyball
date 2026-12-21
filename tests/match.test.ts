@@ -38,6 +38,11 @@ describe('live play', () => {
   it('scores everyone on a homer and clears the bases', () => {
     const m = inPlay([1, 3], 1, { p: { x: 0, y: 20, z: 98 }, v: { x: 0, y: 5, z: 30 } }); for (let i = 0; i < 30 && m.phase === 'live'; i++) m.step(none()); expect(m.phase).toBe('homer'); expect(m.board.score[0]).toBe(3); for (let i = 0; i < 700 && m.phase !== 'ready'; i++) m.step(none()); expect(m.bases).toEqual([null, null, null]); expect(m.board.outs).toBe(1);
   });
+  it('lets an outfielder climb the wall and take back a home run', () => {
+    const fly = () => { const m = inPlay([], 0, { p: { x: 0, y: 8, z: 94 }, v: { x: 0, y: -6, z: 20 } }); Object.assign(m.fielders[7], { x: 0, z: 99 }); m.sel = m.chaser = 7; m.live!.t = 20; m.live!.dist = 110; return m; };
+    const beaten = fly(); for (let i = 0; i < 60 && beaten.phase === 'live'; i++) beaten.step(none()); expect(beaten.phase).toBe('homer');
+    const m = fly(), jump = none(); jump[1].go = true; m.step(jump); let robbed = false; for (let i = 0; i < 60; i++) { m.step(none()); if (m.events.some((e) => e.t === 'catch' && e.q === 3)) robbed = true; } expect(robbed).toBe(true); expect(m.board.score[0]).toBe(0);
+  });
   it('awards two bases when a fair ball bounces out', () => {
     const m = inPlay([1], 0, { p: { x: 0, y: 6, z: 100 }, v: { x: 0, y: 4, z: 30 }, bounces: 1 }); m.live!.status = 'fair'; for (let i = 0; i < 260 && m.phase !== 'ready'; i++) m.step(none()); expect(m.board.score[0]).toBe(0); expect(m.bases.map((b) => !!b)).toEqual([false, true, true]);
   });

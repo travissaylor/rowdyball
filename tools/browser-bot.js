@@ -1,6 +1,6 @@
-/* Paste into a page opened with ?debug. Plays through real keyboard events, reading the match only to decide what to press. */
+/* Paste into a page opened with ?debug. Plays through real keyboard events, reading the match only to decide what to press. Set window.botOut(type, code) first to send the presses somewhere else, such as touch or a gamepad. */
 (() => {
-  const R = window.rowdy, held = new Set(), ev = (t, c) => window.dispatchEvent(new KeyboardEvent(t, { code: c, bubbles: true }));
+  const R = window.rowdy, held = new Set(), ev = (t, c) => (window.botOut ? window.botOut(t, c) : window.dispatchEvent(new KeyboardEvent(t, { code: c, bubbles: true })));
   const key = (c, on) => { if (on && !held.has(c)) { held.add(c); ev('keydown', c); } else if (!on && held.has(c)) { held.delete(c); ev('keyup', c); } };
   const rel = []; const tap = (c) => { ev('keydown', c); rel.push([c, 3]); };
   const SETS = { solo: { l: 'KeyA', r: 'KeyD', u: 'KeyW', d: 'KeyS', s: 'KeyK', e: 'KeyL', n: 'KeyI', w: 'KeyJ' }, p1: { l: 'KeyA', r: 'KeyD', u: 'KeyW', d: 'KeyS', s: 'KeyG', e: 'KeyH', n: 'KeyT', w: 'KeyF' }, p2: { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', s: 'KeyK', e: 'KeyL', n: 'KeyI', w: 'KeyJ' } };

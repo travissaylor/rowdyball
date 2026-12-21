@@ -31,7 +31,7 @@ class Game {
   }
 
   applySettings() { const s = store.settings; Object.assign(sound.vol, { music: s.music, sfx: s.sfx, voice: s.voice }); sound.setVolumes(); this.view.reduced = s.reduced; this.view.fx.amount = s.reduced ? 0.5 : 1; document.documentElement.classList.toggle('calm', s.reduced); this.view.quality = s.quality === 3 ? (matchMedia('(pointer: coarse)').matches ? 1 : 2) : s.quality; this.resize(); }
-  resize() { const w = innerWidth, h = innerHeight, q = store.settings.quality, cap = q === 0 ? 0.75 : q === 1 ? 1 : q === 2 ? 2 : 1.5 * this.auto; this.view.resize(w, h, Math.min(devicePixelRatio || 1, cap) * (q === 3 && this.auto < 1 && devicePixelRatio <= 1 ? this.auto : 1)); }
+  resize() { const w = innerWidth, h = innerHeight, q = store.settings.quality, cap = q === 0 ? 0.75 : q === 1 ? 1 : q === 2 ? 2 : 1.5 * this.auto; this.view.resize(w, h, Math.min(devicePixelRatio || 1, cap) * (q === 3 && this.auto < 1 && devicePixelRatio <= 1 ? this.auto : 1)); this.stale = true; }
 
   title() {
     this.attract = true; this.paused = false; this.players = []; this.start = null; this.ended = false; this.view.mode = 'title'; hud.root.hidden = true; sound.music('title'); this.demo(); this.menus.isTour = false; this.menus.open('title');
@@ -65,15 +65,16 @@ class Game {
   }
 
   // ---------------------------------------------------------------- loop
+  private draw(alpha: number, dt: number) { this.stale = false; this.view.render(alpha, dt, { human: this.match.o.human, two: this.players.length > 1, hints: store.settings.hints }); }
   private loop = (t: number) => {
     requestAnimationFrame(this.loop); const raw = (t - this.last) / 1000; this.last = t; const dt = Math.min(0.1, Math.max(0, raw)); input.poll(); this.watchSpeed(raw);
     if (!this.paused && !(this.menus.screen !== 'none' && !this.attract)) {
       const roles = this.roles(); this.acc += dt * this.speed * (this.slow > 0 ? 0.34 : 1); if (this.slow > 0) this.slow -= dt; let n = 0;
       while (this.acc >= DT) { this.acc -= DT; if (this.freeze > 0) { this.freeze--; continue; } if (++n > 6 * this.speed) { this.acc = 0; break; } this.onTick?.(); this.view.capture(); this.match.step(input.read(roles, this.players)); input.consumed(); if (this.match.events.length) { this.view.onEvents(this.match.events); if (!this.attract) for (const e of this.match.events) this.direct(e); } }
       if (this.match.phase === 'final' && !this.ended) { this.ended = true; this.hold = this.attract ? 1 : 3.4; } if (this.ended && this.hold > 0) { this.hold -= dt; if (this.hold <= 0) { if (this.attract) this.demo(); else this.finish(); } }
-      this.view.render(this.freeze > 0 ? 1 : this.acc / DT, this.freeze > 0 ? dt * 0.15 : dt * (this.slow > 0 ? 0.34 : 1), { human: this.match.o.human, two: this.players.length > 1, hints: store.settings.hints });
+      this.draw(this.freeze > 0 ? 1 : this.acc / DT, this.freeze > 0 ? dt * 0.15 : dt * (this.slow > 0 ? 0.34 : 1));
       if (!this.attract) { hud.update(this.match, dt, { roles, players: this.players, device: input.device, hints: store.settings.hints, view: this.view, pads: input.gamepads().length }); if (this.coach < 5) this.teach(); }
-    }
+    } else if (this.stale) this.draw(1, 0); // resizing clears the canvas, so repaint it behind the pause menu
     const m = this.match, loud = Math.max(m.teams[0].ruckus || m.teams[1].ruckus ? 1 : 0, m.board.inning >= m.board.innings && Math.abs(m.board.score[0] - m.board.score[1]) <= 1 ? 0.3 : 0); sound.hype = this.attract ? 0 : loud; sound.crowd(this.attract ? 0.25 : this.paused ? 0.1 : 1, this.view.cheer); sound.tick();
   };
   /** Drop resolution a notch when a machine cannot hold frame rate. Only in Auto. */
@@ -124,7 +125,7 @@ class Game {
     else if (pit && m.pitches < 400 && this.coach < 4) { hud.tip(`Move the yellow cross, then pick a pitch. Let go in the yellow zone for a perfect one.`); this.hold ||= 0; if (m.phase === 'windup') this.pitTips++; if (this.pitTips > 120) this.coach = 4; } else if (fld && (this.coach === 4 || m.fungo) && m.live?.kind === 'hit') { hud.tip(`Your player chases without help. Press the button for a base to throw there.`); if (m.live.throwTo >= 0) this.coach = 5; } else hud.tip('');
     if (this.coach >= 5) hud.tip('');
   }
-  private pitTips = 0;
+  private pitTips = 0; private stale = false;
 
   private finish() {
     const m = this.match, me = this.players[0], [a, h] = m.board.score, won = this.players.length === 1 && m.board.score[me] > m.board.score[1 - me]; let note = '';

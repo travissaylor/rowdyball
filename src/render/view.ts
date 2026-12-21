@@ -222,7 +222,7 @@ export class View {
       wantP.set(Math.sin(a) * 52, 15 + Math.cos(this.t * s * 1.3) * 2, Math.cos(a) * 34 - 4); wantL.set(0, 7, -40); fov = vf(62, 42); rate = 2.4;
       if (m.phase === 'final' && this.mode === 'auto') { wantP.set(Math.sin(this.t * 0.25) * 14, 5, -16 + Math.cos(this.t * 0.25) * 16); wantL.set(0, 2, -18); }
     } else if (m.phase === 'homer') {
-      if (m.pt < 95) { id = 'chase'; const v = m.ball.v, h = Math.hypot(v.x, v.z) || 1; wantP.set(b.x - (v.x / h) * 17, Math.max(9, b.y + 4), b.z + (v.z / h) * 17); wantL.copy(b); fov = 48; rate = 5; }
+      if (m.pt < 95) { id = 'chase'; const bd = Math.hypot(b.x, b.z) || 1, f = fence(m, b.x / bd, -b.z / bd), cd = f.r - 34, ld = Math.min(bd, f.r + 10); wantP.set((b.x / bd) * cd, f.h + 8, (b.z / bd) * cd); wantL.set((b.x / bd) * ld, Math.min(f.h + 14, Math.max(f.h + 0.5, b.y)), (b.z / bd) * ld); fov = 48; rate = 5; }
       else { id = 'trot'; const r = m.runners.find((q) => q.origin === 0 && q.goal === 4) ?? m.runners[0], q = basePos(r?.p ?? 0), a = this.reduced ? 0.6 : 0.6 + (m.pt - 95) * 0.006; wantP.set(q.x + Math.sin(a) * 7.5, 2.6, -q.z + Math.cos(a) * 7.5); wantL.set(q.x, 1.7, -q.z); fov = vf(46, 38); rate = 9; if (m.o.mode === 'derby') { id = 'bat'; wantP.set(0, 2.9, 6.6); wantL.set(0, 0.62, -9); } }
     } else if (m.phase === 'live' || (m.phase === 'result' && m.live && m.live.kind === 'hit')) {
       id = 'live'; const f = m.fielders[m.sel], tall = asp < 1; let fx = b.x, fz = b.z;
@@ -238,5 +238,10 @@ export class View {
   private pv = new THREE.Vector3();
   /** Field position to CSS pixels, or null when behind the camera. */
   project(x: number, y: number, z: number): { x: number; y: number } | null { const v = this.pv.set(x, y, -z).project(this.cam); return v.z > 1 ? null : { x: (v.x * 0.5 + 0.5) * this.w, y: (-v.y * 0.5 + 0.5) * this.h }; }
+}
+/** How far the wall is from home plate in a direction, and its height there. Keeps the homer camera out of the stands. */
+function fence(m: Match, dx: number, dz: number) {
+  let r = 90, h = 6; for (const w of m.park.walls) { const den = dx * w.nx + dz * w.nz; if (Math.abs(den) < 1e-6) continue; const t = (w.ax * w.nx + w.az * w.nz) / den, ex = w.bx - w.ax, ez = w.bz - w.az, u = ((dx * t - w.ax) * ex + (dz * t - w.az) * ez) / (ex * ex + ez * ez); if (t > 0 && u >= 0 && u <= 1) { r = t; h = w.h; } }
+  return { r, h };
 }
 const show2 = (m: Match) => m.sel >= 0 && m.holder < 0 && m.isHuman(m.def);

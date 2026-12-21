@@ -49,7 +49,7 @@ export interface Live {
   kind: 'hit' | 'steal'; t: number; status: '?' | 'fair' | 'foul'; fly: boolean; caught: boolean; outs: number;
   third: { force: boolean; at: number } | null; scoredAt: number[]; error: boolean; settle: number;
   path: V3[]; pathT: number; firstBounce: number; throwTo: number; throwT: number; receiver: number; thrower: number;
-  infieldFly: boolean; land: V3 | null; dist: number; forceOuts: number; batterDone: boolean; endAt: number; q: number; bunt: boolean; ruleDouble: boolean;
+  infieldFly: boolean; robbable: boolean; land: V3 | null; dist: number; forceOuts: number; batterDone: boolean; endAt: number; q: number; bunt: boolean; ruleDouble: boolean;
 }
 export interface PStat { ab: number; h: number; hr: number; k: number; bb: number; r: number; rbi: number }
 export interface TeamState {
@@ -448,7 +448,7 @@ export class Match {
   private startLive(kind: Live['kind']) {
     this.live = {
       kind, t: 0, status: kind === 'hit' ? '?' : 'fair', fly: kind === 'hit', caught: false, outs: 0, third: null, scoredAt: [], error: false, settle: 0,
-      path: [], pathT: this.tick, firstBounce: -1, throwTo: -1, throwT: 0, receiver: -1, thrower: -1, infieldFly: false, land: null, dist: 0, forceOuts: 0,
+      path: [], pathT: this.tick, firstBounce: -1, throwTo: -1, throwT: 0, receiver: -1, thrower: -1, infieldFly: false, robbable: false, land: null, dist: 0, forceOuts: 0,
       batterDone: kind === 'hit', endAt: 0, q: 0, bunt: false, ruleDouble: false,
     };
     this.holder = -1; this.buf = -1; this.pend = null; this.manualT = 0; this.chaser = -1;
@@ -469,6 +469,7 @@ export class Match {
       const v = this.ball.v, g = this.park.gravity, t = (v.y + Math.sqrt(Math.max(0, v.y * v.y + 2 * g * this.ball.p.y))) / g;
       l.dist = Math.hypot(v.x * t + this.wind.x * t * t / 2, v.z * t + this.wind.z * t * t / 2);
     }
+    const e = l.path[l.path.length - 1], w = e && l.fly && l.firstBounce < 0 ? this.wallNear(e.x, e.z) : null; l.robbable = !!w && w.d < 2 && e.y > w.h - 0.5 && e.y < w.h + 3.4;
     this.pickChaser();
   }
 
@@ -527,9 +528,10 @@ export class Match {
     }
     if (Math.hypot(f.vx, f.vz) > 1) f.face = Math.atan2(f.vx, f.vz);
   }
-  wallDist(x: number, z: number) {
-    let m = 99; for (const w of this.park.walls) { const dx = w.bx - w.ax, dz = w.bz - w.az, t = ((x - w.ax) * dx + (z - w.az) * dz) / (dx * dx + dz * dz); if (t >= 0 && t <= 1) m = Math.min(m, Math.abs((x - w.ax) * w.nx + (z - w.az) * w.nz)); }
-    return m;
+  /** Distance to the nearest wall and how tall it is there. */
+  wallNear(x: number, z: number) {
+    let m = 99, h = 0; for (const w of this.park.walls) { const dx = w.bx - w.ax, dz = w.bz - w.az, t = ((x - w.ax) * dx + (z - w.az) * dz) / (dx * dx + dz * dz); const d = Math.abs((x - w.ax) * w.nx + (z - w.az) * w.nz); if (t >= 0 && t <= 1 && d < m) { m = d; h = w.h; } }
+    return { d: m, h };
   }
 
   private stepLive() {
@@ -759,7 +761,7 @@ export class Match {
       if (this.holder < 0 && l.throwTo < 0 && (i === this.chaser || i === this.sel)) {
         const c = this.intercept(g), boost = i === this.sel && pad.boost && (this.teams[s].ruckus || this.teams[s].mischief > 1);
         if (boost && !this.teams[s].ruckus) this.gain(s, -COST.sprint * DT);
-        this.steer(g, c.x, c.z, this.speedF(g) * (boost ? 1.4 : 1)); return;
+        this.steer(g, c.x, c.z, this.speedF(g) * (l.robbable ? 1.55 : boost ? 1.4 : 1)); return; // everyone finds another gear for a ball they might steal back
       }
       if (g.cover >= 0) { const b = BASES[g.cover]; this.steer(g, b.x * 0.97, b.z + (g.cover === 0 ? 0.4 : g.cover === 2 ? -0.6 : 0), this.speedF(g)); return; }
       const t = l.land ?? this.ball.p; this.steer(g, g.hx + (t.x - g.hx) * 0.45, g.hz + (t.z - g.hz) * 0.45, this.speedF(g) * 0.7);
@@ -787,8 +789,8 @@ export class Match {
     for (let i = off; i < Math.min(l.path.length, off + 26); i++) { const p = l.path[i], d = Math.hypot(p.x - f.x, p.z - f.z); if (d < best) { best = d; bp = p; bi = i - off; } }
     const d = Math.hypot(bp.x - f.x, bp.z - f.z) || 1;
     if (bp.y > 2.1 && d < 5) {
-      const wall = this.wallDist(f.x, f.z) < 3.2;
-      f.act = 'jump'; f.t = 30; f.jumpH = wall ? 3.6 : 1.5; const k = Math.min(6, d * 2.2); f.dx = (bp.x - f.x) / d * k; f.dz = (bp.z - f.z) / d * k; f.vx = f.dx; f.vz = f.dz;
+      const w = this.wallNear(f.x, f.z), wall = w.d < 3.2;
+      f.act = 'jump'; f.t = 30; f.jumpH = wall ? Math.max(3.2, w.h + 0.8) : 1.5; const k = Math.min(6, d * 2.2); f.dx = (bp.x - f.x) / d * k; f.dz = (bp.z - f.z) / d * k; f.vx = f.dx; f.vz = f.dz;
       this.emit('leap', { side: this.def, q: wall ? 1 : 0 }); return;
     }
     const mv = Math.hypot(f.vx, f.vz), tx = d < 7 ? (bp.x - f.x) / d : mv > 1 ? f.vx / mv : Math.sin(f.face), tz = d < 7 ? (bp.z - f.z) / d : mv > 1 ? f.vz / mv : Math.cos(f.face);
@@ -831,7 +833,7 @@ export class Match {
       if (i === l.thrower && this.tick < l.throwT - 4 && l.throwTo >= 0) return;
       if (l.throwTo >= 0 && i !== l.receiver && this.tick < l.throwT) return;
       if (l.kind === 'hit' && l.t < 7) return;
-      const r = f.act === 'dive' ? 1.75 : f.act === 'jump' ? 1.7 : 1.2 + f.pl.glv * 0.02, lo = f.act === 'jump' ? f.y - 0.4 : 0, hi = (f.act === 'dive' ? 1.7 : 2.6) + f.y;
+      const r = f.act === 'dive' ? 1.75 : f.act === 'jump' ? (f.jumpH > 2 ? 2.3 : 1.7) : 1.2 + f.pl.glv * 0.02, lo = f.act === 'jump' ? f.y - 0.4 : 0, hi = (f.act === 'dive' ? 1.7 : 2.6) + f.y;
       const d = Math.hypot(b.p.x - f.x, b.p.z - f.z);
       if (d <= r && b.p.y <= hi && b.p.y >= lo && d < bd) { bd = d; best = i; }
     });
@@ -844,7 +846,7 @@ export class Match {
       if (l.status === '?') { if (Math.abs(f.x) <= f.z) l.status = 'fair'; else { this.foul(); return; } }
       l.throwTo = -1; this.emit('fumble', { side: this.def, name: f.pl.name, x: f.x, y: 1, z: f.z }); this.repath(); return;
     }
-    const fly = l.fly && b.bounces === 0 && l.kind === 'hit', act = f.act, rob = fly && act === 'jump' && this.wallDist(f.x, f.z) < 2.5 && l.dist > 60;
+    const fly = l.fly && b.bounces === 0 && l.kind === 'hit', act = f.act, rob = fly && act === 'jump' && f.jumpH > 2 && l.dist > 60;
     if (!fly && l.kind === 'hit' && l.status === '?') { if (Math.abs(b.p.x) <= b.p.z + 0.12) l.status = 'fair'; else { this.foul(); return; } }
     this.holder = best; this.holdT = 0; this.sel = best; b.v = { x: 0, y: 0, z: 0 }; b.rolling = false; const wasThrow = l.throwTo >= 0; l.throwTo = -1; l.receiver = -1; l.thrower = -1;
     if (act === 'dive') { f.act = 'down'; f.t = 16; }
