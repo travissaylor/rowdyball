@@ -61,7 +61,7 @@ function batting(m: Match, s: Side, pad: Pad) {
     const derby = m.o.mode === 'derby', { balls, strikes } = m.board, off = Math.max(Math.abs(p.target.x) - ZONE.hw, Math.abs(p.target.y - ZONE.cy) - ZONE.hh);
     const info = PITCH_INFO[p.id], tricky = Math.abs(info.time - 1) * 0.02 + Math.hypot(p.bx, p.by) * 0.012;
     const seen = Math.min(3, m.repeat) * 0.12; // the same pitch again is easier to read
-    const eye = [0.066, 0.054, 0.042][d] * (1.25 - pl.con * 0.035);
+    const eye = [0.066, 0.055, 0.046][d] * (1.25 - pl.con * 0.035);
     const sigT = (eye + tricky + (p.nasty ? 0.014 : 0)) * (1 - seen) * (derby ? 0.5 : 1);
     const sigA = [0.2, 0.17, 0.14][d] * (1.2 - pl.con * 0.03) * (1 - seen) * (p.nasty ? 1.25 : 1) * (derby ? 0.7 : 1);
     let go = off <= 0.03 ? (strikes === 2 ? 0.93 : balls === 3 && strikes < 2 ? 0.5 : 0.72) : Math.max(0.03, (strikes === 2 ? 0.5 : 0.3) - off * [0.9, 1.4, 1.8][d]);

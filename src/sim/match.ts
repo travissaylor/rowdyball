@@ -93,6 +93,7 @@ export class Match {
     });
     this.teams = [mk(o.away), mk(o.home)];
     if (this.o.mode === 'practice') this.board.half = this.o.drill === 'bat' ? 0 : 1;
+    if (this.o.mode === 'derby') for (const t of this.teams) t.order = t.team.lineup.reduce((b, p, i, a) => (p.pow > a[b].pow ? i : b), 0); // send up the slugger
     this.setDefense(); this.setBatter();
   }
 
@@ -730,7 +731,7 @@ export class Match {
       if (this.pend && this.tick >= this.pend.at) this.throwNow();
     }
     const f = this.fielders[this.sel];
-    if (f && this.pressed(s, 'go') && f.act === 'run' && this.holder !== this.sel) this.lunge(f);
+    if (f && l.t > 12 && this.pressed(s, 'go') && f.act === 'run' && this.holder !== this.sel) this.lunge(f);
     if (f && moving && f.act === 'run') {
       this.manualT = 18; const boost = pad.boost && (this.teams[s].ruckus || this.teams[s].mischief > 1);
       if (boost && !this.teams[s].ruckus) this.gain(s, -COST.sprint * DT);
@@ -859,12 +860,18 @@ export class Match {
   private checkOuts() {
     const l = this.live!, f = this.fielders[this.holder];
     if (l.infieldFly && !l.caught && this.runners[0]?.origin === 0 && this.runners[0].state === 'run') this.out(this.runners[0], false, 'INFIELD FLY');
-    for (const r of this.runners.slice().sort((a, b) => b.p - a.p)) {
-      if (r.state !== 'run' || this.board.outs + l.outs >= 3) continue;
-      const touching = (b: number) => Math.hypot(f.x - BASES[b % 4].x, f.z - BASES[b % 4].z) < 1.35 && f.y < 0.4;
+    const touching = (b: number) => Math.hypot(f.x - BASES[b % 4].x, f.z - BASES[b % 4].z) < 1.35 && f.y < 0.4;
+    const live = () => this.runners.filter((r) => r.state === 'run').sort((a, b) => b.p - a.p);
+    // Forces first: once the trailing man is out, the one ahead is safe on his bag again.
+    for (const r of live()) {
+      if (this.board.outs + l.outs >= 3) return;
       const force = this.forcedTo(r);
-      if (force && touching(force)) { this.out(r, true, 'FORCED OUT'); continue; }
-      if (r.retag && r.p > r.origin && touching(r.origin)) { this.out(r, false, 'DOUBLED OFF'); continue; }
+      if (force && touching(force)) { this.out(r, true, 'FORCED OUT'); this.holdT = 0; } // one out per touch, a tag needs a fresh move
+      else if (r.retag && r.p > r.origin && touching(r.origin)) { this.out(r, false, 'DOUBLED OFF'); this.holdT = 0; }
+    }
+    for (const r of live()) {
+      if (this.board.outs + l.outs >= 3) return;
+      const force = this.forcedTo(r);
       const onBag = Number.isInteger(r.p) && !r.retag && !(force && r.p < force && r.origin > 0);
       if (onBag || this.holdT < 4 || f.act === 'down') continue;
       const q = basePos(r.p);
