@@ -12,6 +12,8 @@ import { Hud } from './ui/hud';
 import { line } from './ui/lines';
 import { Menus, type Start } from './ui/menus';
 
+/** How fast the clock runs while the ball is moving, by game speed setting. The rules engine itself never changes. */
+const PACE = [0.74, 0.87, 1] as const;
 const DT = 1 / 60, canvas = document.getElementById('game') as HTMLCanvasElement, ui = document.getElementById('ui')!;
 const input = new Input(), sound = new Sound(), hud = new Hud(ui, input);
 
@@ -70,16 +72,19 @@ class Game {
   private loop = (t: number) => {
     requestAnimationFrame(this.loop); const raw = (t - this.last) / 1000; this.last = t; const dt = Math.min(0.1, Math.max(0, raw)); input.poll(); this.watchSpeed(raw);
     if (!this.paused && !(this.menus.screen !== 'none' && !this.attract)) {
-      const roles = this.roles(); this.acc += dt * this.speed * (this.slow > 0 ? 0.34 : 1); if (this.slow > 0) this.slow -= dt; let n = 0;
+      const roles = this.roles(), clock = this.clock(); this.acc += dt * this.speed * clock; if (this.slow > 0) this.slow -= dt; let n = 0;
       while (this.acc >= DT) { this.acc -= DT; if (this.freeze > 0) { this.freeze--; continue; } if (++n > 6 * this.speed) { this.acc = 0; break; } this.onTick?.(); this.view.capture(); this.match.step(input.read(roles, this.players)); input.consumed(); if (this.match.events.length) { this.view.onEvents(this.match.events); if (!this.attract) for (const e of this.match.events) this.direct(e); } }
       if (this.match.phase === 'final' && !this.ended) { this.ended = true; this.hold = this.attract ? 1 : 3.4; } if (this.ended && this.hold > 0) { this.hold -= dt; if (this.hold <= 0) { if (this.attract) this.demo(); else this.finish(); } }
-      this.draw(this.freeze > 0 ? 1 : this.acc / DT, this.freeze > 0 ? dt * 0.15 : dt * (this.slow > 0 ? 0.34 : 1));
+      this.draw(this.freeze > 0 ? 1 : this.acc / DT, this.freeze > 0 ? dt * 0.15 : dt * clock);
       if (!this.attract) { hud.update(this.match, dt, { roles, players: this.players, device: input.device, hints: store.settings.hints, view: this.view, pads: input.gamepads().length }); if (this.coach < 5) this.teach(); }
     } else if (this.stale) this.draw(1, 0); // resizing clears the canvas, so repaint it behind the pause menu
     const m = this.match, loud = Math.max(m.teams[0].ruckus || m.teams[1].ruckus ? 1 : 0, m.board.inning >= m.board.innings && Math.abs(m.board.score[0] - m.board.score[1]) <= 1 ? 0.3 : 0); sound.hype = this.attract ? 0 : loud; sound.crowd(this.attract ? 0.25 : this.paused ? 0.1 : 1, this.view.cheer); sound.tick();
   };
   /** Drop resolution a notch when a machine cannot hold frame rate. Only in Auto. */
   private watchSpeed(raw: number) { if (store.settings.quality !== 3 || raw > 0.25 || document.hidden) return; this.frames++; if (raw > 0.0215) this.slowFrames++; if (this.frames >= 150) { if (this.slowFrames > 75 && this.auto > 0.5) { this.auto = Math.max(0.5, this.auto - 0.17); this.resize(); } this.frames = this.slowFrames = 0; } }
+
+  /** Slows time while there is something to react to, and lets the walk between plays run at normal speed. */
+  private clock() { const p = this.match.phase, busy = p === 'pitch' || p === 'live' || p === 'homer'; return (busy ? PACE[this.attract ? 1 : store.settings.pace] : 1) * (this.slow > 0 ? 0.4 : 1); }
 
   private say(k: string, hype = 0.4) { const l = line(k); hud.caption(l); sound.say(l, hype); }
   private stop(n: number) { if (!store.settings.reduced) this.freeze = Math.max(this.freeze, n); }
@@ -105,7 +110,7 @@ class Game {
       case 'hbp': sound.play('bash'); this.stop(6); hud.call('Beaned', 'Take your base', 'red', 1.2); this.say('hbp', 0.8); break; case 'ejected': sound.play('bad'); hud.call('Ejected', 'Reliever coming in', 'red', 1.5); this.say('ejected', 1); break; case 'reliever': hud.call('New arm', nm, 'sm', 1); this.say('reliever', 0.2); break;
       case 'bash': sound.play('bash'); this.stop(9); this.slowmo(0.4); hud.call(q ? 'Flattened' : 'Stonewalled', e.s ?? '', q ? 'yel' : 'blu', 1.2); this.say(q ? 'bashwin' : 'bashlose', 0.9); break;
       case 'trip': sound.play('trip'); hud.call('Tripped', nm, 'red', 0.8); this.say('trip', 0.2); break;
-      case 'out': sound.play('out'); if (e.n === 2) { hud.call('Double play', '', 'blu', 1.2); this.say('dp', 0.8); } else if (e.n === 3) { hud.call('Triple play', '', 'blu', 1.6); this.say('tp', 1); } else if (e.s !== 'STONEWALLED') { hud.call('Out', e.s === 'CAUGHT' ? '' : e.s!.toLowerCase(), 'sm', 0.75); if (m.live?.kind === 'steal') this.say('caught'); } break;
+      case 'out': sound.play('out'); if (e.n === 2) { hud.call('Double play', '', 'blu', 1.2); this.say('dp', 0.8); } else if (e.n === 3) { hud.call('Triple play', '', 'blu', 1.6); this.say('tp', 1); } else if (e.s !== 'STONEWALLED' && e.s !== 'ROBBED') { hud.call('Out', e.s === 'CAUGHT' ? '' : e.s!.toLowerCase(), 'sm', 0.75); if (m.live?.kind === 'steal') this.say('caught'); } break;
       case 'homer': { sound.play('homer'); this.stop(5); const n = q; hud.call(m.o.mode === 'derby' ? `${e.n} feet` : n === 4 ? 'Grand slam' : 'Home run', m.o.mode === 'derby' ? nm : `${nm}, ${e.n} feet`, theirs ? 'red' : 'yel', 2.1); this.say(n === 4 ? 'slam' : 'homer', 1); if (mine || this.players.length === 2) { store.records.longest = Math.max(store.records.longest, e.n!); save(); } break; }
       case 'hit': if (prac) break; hud.call(['', 'Single', 'Double', 'Triple', 'All the way'][e.n!] || 'Hit', nm, theirs ? 'red' : 'yel', 1); this.say(['single', 'single', 'double', 'triple', 'round'][e.n!], 0.3 + e.n! * 0.2); sound.play(theirs ? 'bad' : 'good'); break;
       case 'ruledouble': hud.call('Bounced out', 'Two bases for everybody', 'wht', 1.2); break; case 'score': sound.play(theirs ? 'bad' : 'good'); break; case 'stole': sound.play('good'); hud.call('Stolen', '', 'yel', 1); this.say('steal', 0.6); break;
@@ -122,8 +127,8 @@ class Game {
   private teach() {
     const m = this.match, me = this.players[0]; if (this.players.length !== 1 || m.o.mode === 'derby' && this.coach > 1) return; const t = input.device === 'touch', K = (k: string, w: string) => (t ? `<b>${w}</b>` : input.device === 'pad' ? `<kbd>${{ K: 'A', L: 'B', WASD: 'STICK', SPACE: 'RB' }[k] ?? k}</kbd>` : `<kbd>${k}</kbd>`);
     const bat = m.bat === me && (m.phase === 'ready' || m.phase === 'windup' || m.phase === 'pitch'), pit = m.def === me && (m.phase === 'ready' || m.phase === 'windup') && m.o.mode !== 'derby' && !m.fungo, fld = m.def === me && m.phase === 'live'; if (store.records.games > 2) { this.coach = 9; hud.tip(''); return; }
-    if (bat && this.coach === 0) { hud.tip(`Steer your sight onto the red dot with ${K('WASD', 'the stick')}. Hit ${K('K', 'Swing')} as the red ring closes.`); if (m.live || m.pitches > 5) this.coach = 1; } else if (bat && this.coach === 1 && m.pitches > 5) { hud.tip(`${K('L', 'Power')} swings for the fence. It needs better timing.`); if (m.pitches > 8) this.coach = 2; }
-    else if (pit && m.pitches < 400 && this.coach < 4) { hud.tip(`Move the yellow cross, then pick a pitch. Let go in the yellow zone for a perfect one.`); this.hold ||= 0; if (m.phase === 'windup') this.pitTips++; if (this.pitTips > 120) this.coach = 4; } else if (fld && (this.coach === 4 || m.fungo) && m.live?.kind === 'hit') { hud.tip(`Your player chases without help. Press the button for a base to throw there.`); if (m.live.throwTo >= 0) this.coach = 5; } else hud.tip('');
+    if (bat && this.coach === 0) { hud.tip(`Slide your sight onto the red dot with ${K('WASD', 'the stick')}. It stays where you leave it. Hit ${K('K', 'Swing')} as the ring closes.`); if (m.live || m.pitches > 5) this.coach = 1; } else if (bat && this.coach === 1 && m.pitches > 5) { hud.tip(`${K('L', 'Power')} swings for the fence. It needs better timing.`); if (m.pitches > 8) this.coach = 2; }
+    else if (pit && m.pitches < 400 && this.coach < 4) { hud.tip(`Move the yellow cross, then pick a pitch. Let go in the yellow zone for a perfect one.`); this.hold ||= 0; if (m.phase === 'windup') this.pitTips++; if (this.pitTips > 120) this.coach = 4; } else if (fld && (this.coach === 4 || m.fungo) && m.live?.kind === 'hit') { hud.tip(`Your player chases without help. Once you have the ball, ${K('SPACE', 'Smart throw')} throws to the best base.`); if (m.live.throwTo >= 0) this.coach = 5; } else hud.tip('');
     if (this.coach >= 5) hud.tip('');
   }
   private pitTips = 0; private stale = false;

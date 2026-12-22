@@ -1,4 +1,4 @@
-import { AIM_X, AIM_Y, BASES, basePos, COST, RELEASE_TICK, SWING_DELAY, ZONE, type Match } from './match';
+import { BASES, basePos, COST, RELEASE_TICK, SWING_DELAY, ZONE, type Match } from './match';
 import { PITCH_INFO } from './teams';
 import { emptyPad, type Pad, type Side } from './types';
 
@@ -26,8 +26,8 @@ function pitching(m: Match, s: Side, pad: Pad) {
   if (m.o.mode === 'derby') return;
   if (m.phase === 'ready' && !b.plan) {
     if (m.teams[s].arm < 14 && !m.teams[s].reliever) m.changePitcher(s);
-    if (!b.wait) b.wait = 26 + r.int(30);
-    if (m.pt < b.wait - 14) return;
+    if (!b.wait) b.wait = 58 + r.int(36);
+    if (m.pt < b.wait - 26) return;
     const easy = m.o.mode === 'practice', { balls, strikes } = m.board, behind = balls >= 3 || (balls === 2 && strikes === 0), ahead = strikes === 2 && balls < 2;
     const waste = easy ? 0.1 : behind ? 0.06 : ahead ? 0.42 : 0.24;
     const out = r.chance(waste), corner = [0.55, 0.85, 1][d];
@@ -61,9 +61,9 @@ function batting(m: Match, s: Side, pad: Pad) {
     const derby = m.o.mode === 'derby', { balls, strikes } = m.board, off = Math.max(Math.abs(p.target.x) - ZONE.hw, Math.abs(p.target.y - ZONE.cy) - ZONE.hh);
     const info = PITCH_INFO[p.id], tricky = Math.abs(info.time - 1) * 0.02 + Math.hypot(p.bx, p.by) * 0.012;
     const seen = Math.min(3, m.repeat) * 0.12; // the same pitch again is easier to read
-    const eye = [0.062, 0.055, 0.047][d] * (1.25 - pl.con * 0.035);
+    const eye = [0.06, 0.047, 0.043][d] * (1.25 - pl.con * 0.035);
     const sigT = (eye + tricky + (p.nasty ? 0.014 : 0)) * (derby ? 0.8 : 1 - seen);
-    const sigA = [0.2, 0.17, 0.14][d] * (1.2 - pl.con * 0.03) * (1 - seen) * (p.nasty ? 1.25 : 1);
+    const sigA = [0.19, 0.145, 0.125][d] * (1.2 - pl.con * 0.03) * (1 - seen) * (p.nasty ? 1.25 : 1);
     let go = off <= 0.03 ? (strikes === 2 ? 0.93 : balls === 3 && strikes < 2 ? 0.5 : 0.72) : Math.max(0.03, (strikes === 2 ? 0.5 : 0.3) - off * [0.9, 1.4, 1.8][d]);
     if (derby) go = 1; if (p.brush) go = 0.02;
     let kind: 'contact' | 'power' | 'bunt' = r.chance(0.32 + (pl.pow - pl.con) * 0.06 + (balls > strikes ? 0.15 : 0) - (strikes === 2 ? 0.12 : 0)) ? 'power' : 'contact';
@@ -71,13 +71,13 @@ function batting(m: Match, s: Side, pad: Pad) {
     else if (pl.pow <= 4 && pl.spd >= 7 && strikes < 2 && r.chance(0.05) && !p.brush) kind = 'bunt';
     b.plan = {
       swing: r.chance(go) ? kind : null, at: p.T + Math.round(r.gauss(sigT) * 60) - (kind === 'power' ? SWING_DELAY.power : SWING_DELAY.contact),
-      ax: clamp1((p.target.x + r.gauss(sigA)) / AIM_X), ay: clamp1((p.target.y + r.gauss(sigA) - ZONE.cy - (kind === 'power' ? 0.02 : 0.01)) / AIM_Y),
+      ax: p.target.x + r.gauss(sigA), ay: p.target.y + r.gauss(sigA) - (kind === 'power' ? 0.02 : 0.01),
       wallop: m.teams[s].mischief > (derby ? 25 : 42) && kind === 'power' && r.chance(0.7),
       duck: p.brush && r.chance([0.5, 0.7, 0.85][d]) ? p.T - 10 - r.int(8) : -1,
     };
   }
   const q = b.plan; if (!('swing' in q)) return;
-  if (p.t > p.T * 0.35) { pad.x = q.ax; pad.y = q.ay; }
+  if (p.t > p.T * 0.22) { pad.x = clamp1((q.ax - m.aim.x) * 14); pad.y = clamp1((q.ay - m.aim.y) * 14); }
   if (q.duck > 0 && p.t >= q.duck) { pad.back = true; return; }
   if (q.swing === 'bunt') { pad.w = p.t > p.T * 0.3; return; }
   if (q.swing && p.t + 1 >= q.at) { pad[q.swing === 'power' ? 'e' : 's'] = true; pad.boost = q.wallop; }

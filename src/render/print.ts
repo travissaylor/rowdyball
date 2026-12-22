@@ -1,23 +1,43 @@
 import * as THREE from 'three';
 
-/** Shared "screen print" look: flat ink, halftone shade dots, dark key-line. Colors are used exactly as given. */
+/** Shared look: sculpted color under one hard sun, a soft sky fill and a rim light. Colors are painted, not photographed. */
 export const inkUniforms = {
   uInk: { value: new THREE.Color('#163c4a') },
   uSky: { value: new THREE.Color('#f3dfb4') },
   uGlow: { value: new THREE.Color('#ff7a3c') },
-  uLight: { value: new THREE.Vector3(-0.45, 0.8, 0.4).normalize() },
-  uCell: { value: 6 },
+  uSun: { value: new THREE.Color('#fff0d0') },
+  uFill: { value: new THREE.Color('#8fa8c8') },
+  uBounce: { value: new THREE.Color('#7a6248') },
+  uLight: { value: new THREE.Vector3(-0.52, 0.72, 0.46).normalize() },
   uRes: { value: new THREE.Vector2(1, 1) },
   uTime: { value: 0 },
   uCheer: { value: 0 },
   uRuckus: { value: 0 },
-  uLine: { value: 2 },
+  uNoise: { value: null as THREE.Texture | null },
 };
+
+/** Tiling cloud noise in four octaves, one per channel. One fetch gives grain, clumps and stains. */
+export function noiseTexture(): THREE.Texture {
+  if (inkUniforms.uNoise.value) return inkUniforms.uNoise.value;
+  const N = 256, d = new Uint8Array(N * N * 4); let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  [64, 32, 16, 128].forEach((cells, ch) => {
+    const g = Float32Array.from({ length: cells * cells }, rnd), step = N / cells, sm = (t: number) => t * t * (3 - 2 * t);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const fx = x / step, fy = y / step, x0 = Math.floor(fx), y0 = Math.floor(fy), u = sm(fx - x0), v = sm(fy - y0), q = (a: number, b: number) => g[(b % cells) * cells + (a % cells)];
+      d[(y * N + x) * 4 + ch] = 255 * ((q(x0, y0) * (1 - u) + q(x0 + 1, y0) * u) * (1 - v) + (q(x0, y0 + 1) * (1 - u) + q(x0 + 1, y0 + 1) * u) * v);
+    }
+  });
+  const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+  return (inkUniforms.uNoise.value = t);
+}
 
 const vert = /* glsl */ `
 attribute vec3 aCol; attribute float aTint;
 #ifdef FIG
 attribute vec3 iA; attribute vec3 iB; attribute vec3 iC;
+#endif
+#ifdef SKIN
+attribute float aW; attribute vec4 iM0; attribute vec4 iM1; attribute vec4 iM2;
 #endif
 #ifdef CROWD
 attribute vec4 iCrowd; attribute vec3 iA; uniform float uTime; uniform float uCheer;
@@ -25,77 +45,117 @@ attribute vec4 iCrowd; attribute vec3 iA; uniform float uTime; uniform float uCh
 #ifdef TEX
 varying vec2 vUv;
 #endif
-uniform vec2 uRes; uniform float uLine;
-varying vec3 vCol; varying vec3 vN; varying float vD;
+#ifdef DIGITS
+varying vec3 vDig; varying vec3 vCol2;
+#endif
+#ifdef SHADOW
+uniform vec3 uLight;
+#endif
+varying vec3 vCol; varying vec3 vN; varying float vD; varying vec3 vW; varying vec3 vO; varying float vK;
 void main() {
-  vCol = aCol; vec3 p = position; mat4 im = mat4(1.0);
+  vCol = aCol; vec3 p = position; mat4 im = mat4(1.0); vK = floor(aTint / 10.0 + 0.01); float tint = aTint - vK * 10.0;
   #ifdef USE_INSTANCING
   im = instanceMatrix;
   #endif
   #ifdef FIG
-  if (aTint > 2.5) vCol = iC * aCol; else if (aTint > 1.5) vCol = iB * aCol; else if (aTint > 0.5) vCol = iA * aCol;
+  if (tint > 2.5) vCol = iC * aCol; else if (tint > 1.5) vCol = iB * aCol; else if (tint > 0.5) vCol = iA * aCol;
+  #endif
+  #ifdef DIGITS
+  vCol = iB; vCol2 = iA; vDig = vec3(iC.xy, tint > 0.5 ? iC.z : -1.0);
   #endif
   #ifdef CROWD
-  if (aTint > 0.5) vCol = iA;
-  float hop = abs(sin(uTime * (5.0 + iCrowd.y * 3.0) + iCrowd.x * 6.28)) * (0.06 + uCheer * (0.35 + iCrowd.z * 0.6));
-  p.y += hop; if (aTint > 1.5) p.y += uCheer * 0.45;
+  if (tint > 0.5) vCol = iA;
+  float hop = abs(sin(uTime * (5.0 + iCrowd.y * 3.0) + iCrowd.x * 6.28)) * (0.04 + uCheer * (0.3 + iCrowd.z * 0.5));
+  p.y += hop; if (tint > 1.5) p.y += uCheer * 0.42;
+  if (tint < 0.5) vCol = aCol * (0.45 + iCrowd.x * 0.7);
   #endif
   #ifdef TEX
   vUv = uv;
   #endif
-  vec4 w = modelMatrix * im * vec4(p, 1.0);
-  vN = normalize(mat3(modelMatrix) * mat3(im) * normal);
-  vec4 c = projectionMatrix * viewMatrix * w;
-  #ifdef OUTLINE
-  vec2 n2 = (projectionMatrix * viewMatrix * vec4(vN, 0.0)).xy; float l = length(n2);
-  if (l > 0.0001) c.xy += n2 / l * uLine * 2.0 / uRes * c.w;
+  vO = position; vec4 w = modelMatrix * im * vec4(p, 1.0); vec3 wn = mat3(modelMatrix) * mat3(im) * normal;
+  #ifdef SKIN
+  vec4 p4 = vec4(p, 1.0); w.xyz = mix(w.xyz, vec3(dot(iM0, p4), dot(iM1, p4), dot(iM2, p4)), aW); wn = mix(wn, vec3(dot(iM0.xyz, normal), dot(iM1.xyz, normal), dot(iM2.xyz, normal)), aW);
   #endif
-  vD = c.w; gl_Position = c;
+  #ifdef SHADOW
+  w.xyz -= uLight * (max(w.y, 0.0) / uLight.y); w.y = 0.045;
+  #endif
+  vN = normalize(wn); vW = w.xyz; vec4 c = projectionMatrix * viewMatrix * w; vD = c.w; gl_Position = c;
 }`;
 
 const frag = /* glsl */ `
 precision highp float;
-uniform vec3 uInk, uSky, uLight, uGlow; uniform float uCell, uRuckus, uFog;
-varying vec3 vCol; varying vec3 vN; varying float vD;
+uniform vec3 uInk, uSky, uLight, uGlow, uSun, uFill, uBounce; uniform float uRuckus, uFog; uniform sampler2D uNoise;
+varying vec3 vCol; varying vec3 vN; varying float vD; varying vec3 vW; varying vec3 vO; varying float vK;
 #ifdef TEX
 uniform sampler2D uMap; varying vec2 vUv;
 #endif
-#ifdef FLAT
+#ifdef DIGITS
+varying vec3 vDig; varying vec3 vCol2;
+vec4 glyph(float i, vec2 u) { if (u.x < 0.0 || u.x > 1.0 || i < 0.0) return vec4(0.0); return texture2D(uMap, vec2((mod(i, 5.0) + 0.16 + u.x * 0.68) / 5.0, 1.0 - (floor(i / 5.0) + 1.0 - u.y) / 4.0)); }
+#endif
+#if defined(FLAT) || defined(SHADOW)
 uniform float uAlpha;
 #endif
-float dots(vec2 f) { vec2 g = mat2(0.7071, 0.7071, -0.7071, 0.7071) * f / uCell; return length(fract(g) - 0.5); }
 void main() {
-  #ifdef OUTLINE
-  gl_FragColor = vec4(mix(uInk, uSky, clamp((vD - 70.0) / 320.0, 0.0, 0.55) * uFog), 1.0); return;
+  #ifdef SHADOW
+  gl_FragColor = vec4(uInk * 0.32, uAlpha * (1.0 - clamp((vD - 90.0) / 160.0, 0.0, 0.5))); return;
   #endif
-  vec3 base = vCol;
-  #ifdef TEX
+  vec3 base = vCol; float gloss = 0.0;
+  #ifdef DIGITS
+  vec4 t; if (vDig.z < -0.5) { bool two = vDig.x > 0.5; vec2 u = vec2((vUv.x - 0.5) / 0.74 + 0.5, vUv.y); t = two ? (u.x < 0.5 ? glyph(vDig.x, vec2(u.x * 2.0, u.y)) : glyph(vDig.y, vec2(u.x * 2.0 - 1.0, u.y))) : glyph(vDig.y, vec2(u.x * 2.0 - 0.5, u.y)); } else t = glyph(vDig.z, vUv);
+  if (t.a < 0.5) discard; base = mix(vCol2 * 0.35, vCol, t.r);
+  #elif defined(TEX)
   vec4 t = texture2D(uMap, vUv); if (t.a < 0.4) discard; base = t.rgb;
   #endif
   #ifdef FLAT
   gl_FragColor = vec4(base, uAlpha); return;
   #endif
-  float lit = dot(normalize(vN), uLight) * 0.5 + 0.5;
-  float r = mix(0.0, 0.78, smoothstep(0.66, 0.24, lit));
-  float aa = 0.9 / uCell;
-  float m = smoothstep(r + aa, r - aa, dots(gl_FragCoord.xy)) * step(0.02, r);
-  vec3 shade = mix(base * 0.62, uInk, 0.38);
-  vec3 col = mix(base, shade, m);
-  col = mix(col, uGlow, uRuckus * 0.16 * smoothstep(0.5, 0.95, lit));
-  col = mix(col, uSky, clamp((vD - 60.0) / 300.0, 0.0, 0.5) * uFog);
+  vec3 N = normalize(vN), V = normalize(cameraPosition - vW); if (!gl_FrontFacing) N = -N;
+  #ifdef FIG
+  float nearK = 1.0 - smoothstep(16.0, 44.0, vD);
+  if (vK > 0.5 && vK < 1.5) { // cloth creases
+    float f = sin(vO.y * 34.0 + sin(vO.x * 19.0 + vO.z * 15.0) * 2.1) * 0.6 + sin(vO.y * 61.0 - vO.x * 41.0) * 0.4;
+    N = normalize(N + vec3(sin(vO.x * 31.0 + vO.y * 17.0) * 0.1, f * 0.17, cos(vO.z * 29.0 + vO.y * 23.0) * 0.1) * nearK);
+  } else if (vK > 1.5 && vK < 2.5) gloss = 0.16; else if (vK > 2.5) gloss = 0.6;
+  #else
+  vec4 n4 = texture2D(uNoise, vec2(vW.x + vW.z * 0.7, vW.y + vW.z * 0.31) * 0.045); base *= 0.9 + 0.2 * n4.b * (0.6 + 0.8 * n4.r);
+  #endif
+  float ndl = dot(N, uLight), sun = smoothstep(-0.12, 0.85, ndl), up = N.y * 0.5 + 0.5;
+  vec3 amb = mix(uBounce, uFill, up) * 0.62;
+  vec3 col = base * (amb + uSun * sun * 0.86);
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+  #ifdef FIG
+  col += rim * (0.16 + 0.42 * up) * mix(uFill, uSun, 0.5) * (0.35 + 0.65 * base);
+  col += uSun * gloss * pow(max(dot(N, normalize(uLight + V)), 0.0), vK > 2.5 ? 42.0 : 14.0);
+  col *= 0.8 + 0.2 * smoothstep(0.0, 0.75, vW.y);
+  #endif
+  col = mix(col, uGlow * (0.4 + base), uRuckus * (0.1 * sun + 0.24 * rim));
+  col = mix(col, uSky, clamp((vD - 70.0) / 340.0, 0.0, 0.62) * uFog);
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-export interface PrintOpts { fig?: boolean; crowd?: boolean; outline?: boolean; map?: THREE.Texture; flat?: number; fog?: number; overlay?: boolean; double?: boolean }
+export interface PrintOpts { fig?: boolean; skin?: boolean; digits?: boolean; shadow?: number; crowd?: boolean; map?: THREE.Texture; flat?: number; fog?: number; overlay?: boolean; double?: boolean }
 
 export function printMaterial(o: PrintOpts = {}): THREE.ShaderMaterial {
-  const defines: Record<string, string> = {};
-  if (o.fig) defines.FIG = ''; if (o.crowd) defines.CROWD = ''; if (o.outline) defines.OUTLINE = ''; if (o.map) defines.TEX = ''; if (o.flat !== undefined) defines.FLAT = '';
-  return new THREE.ShaderMaterial({
+  noiseTexture(); const defines: Record<string, string> = {}, clear = o.shadow !== undefined || (o.flat !== undefined && o.flat < 1);
+  if (o.fig) defines.FIG = ''; if (o.skin) defines.SKIN = ''; if (o.digits) defines.DIGITS = ''; if (o.shadow !== undefined) defines.SHADOW = ''; if (o.crowd) defines.CROWD = ''; if (o.map) defines.TEX = ''; if (o.flat !== undefined) defines.FLAT = '';
+  const m = new THREE.ShaderMaterial({
     defines, vertexShader: vert, fragmentShader: frag,
-    uniforms: { ...inkUniforms, uFog: { value: o.fog ?? 1 }, uMap: { value: o.map ?? null }, uAlpha: { value: o.flat ?? 1 } },
-    side: o.outline ? THREE.BackSide : o.double ? THREE.DoubleSide : THREE.FrontSide,
-    transparent: o.flat !== undefined && o.flat < 1 || !!o.overlay, depthTest: !o.overlay, depthWrite: !o.overlay && !(o.flat !== undefined && o.flat < 1),
+    uniforms: { ...inkUniforms, uFog: { value: o.fog ?? 1 }, uMap: { value: o.map ?? null }, uAlpha: { value: o.shadow ?? o.flat ?? 1 } },
+    side: o.double ? THREE.DoubleSide : THREE.FrontSide,
+    transparent: clear || !!o.overlay, depthTest: !o.overlay, depthWrite: !o.overlay && !clear,
+  });
+  // Overlapping limbs would darken a cast shadow twice, so each pixel takes shadow once.
+  if (o.shadow !== undefined) { m.stencilWrite = true; m.stencilRef = 1; m.stencilFunc = THREE.NotEqualStencilFunc; m.stencilZPass = THREE.ReplaceStencilOp; m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2; }
+  return m;
+}
+
+/** Camera-facing puffs with soft edges: dust, steam, smoke and the ball's trail. iS is x, y, z, size. iT is color and opacity. */
+export function softMaterial(add = false): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...inkUniforms }, transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: 'attribute vec4 iS; attribute vec4 iT; varying vec4 vT; varying vec2 vQ; varying vec2 vR; void main(){ vT = iT; vQ = position.xy * 2.0; vR = iS.xz; vec4 c = viewMatrix * vec4(iS.xyz, 1.0); c.xy += position.xy * iS.w; gl_Position = projectionMatrix * c; }',
+    fragmentShader: 'precision highp float; uniform sampler2D uNoise; varying vec4 vT; varying vec2 vQ; varying vec2 vR; void main(){ float r = length(vQ), n = texture2D(uNoise, vQ * 0.09 + vR * 0.13).b; float a = smoothstep(1.0, 0.15, r + (n - 0.5) * 0.55) * vT.a; if (a < 0.01) discard; gl_FragColor = vec4(vT.rgb * (0.86 + n * 0.28), a); }',
   });
 }
 

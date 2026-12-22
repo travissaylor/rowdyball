@@ -5,16 +5,18 @@ import { TEAMS } from '../src/sim/teams';
 import { PARKS } from '../src/sim/parks';
 import { emptyPad, type Difficulty, type Pad } from '../src/sim/types';
 
+/** Seconds on the clock per second of play. People get more real time to react, so their noise shrinks in game time. Matches the Steady speed in src/main.ts. */
+const PACE = 0.74;
 /** timing noise in seconds, how often they aim, how often they chase, seconds to think before a throw */
 const PEOPLE = { novice: { sig: 0.075, aim: 0.35, chase: 0.75, think: 0.7 }, average: { sig: 0.045, aim: 0.75, chase: 0.45, think: 0.4 }, good: { sig: 0.028, aim: 0.95, chase: 0.25, think: 0.22 } };
 export function person(m: Match, me: 0 | 1, r: Rng, k: (typeof PEOPLE)['novice'], mem: { p: Pitch | null; at: number; ax: number; ay: number; kind: 's' | 'e'; rel: number; btn: 's' | 'e' | 'n' | 'w'; tx: number }): Pad {
   const pad = emptyPad();
   if (m.phase === 'pitch' && m.bat === me) {
-    const p = m.pitch!; if (mem.p !== p) { mem.p = p; const bad = Math.abs(p.target.x) > 0.37 || Math.abs(p.target.y - 0.92) > 0.45, aims = r.chance(k.aim); mem.kind = m.o.mode === 'derby' || r.chance(0.35) ? 'e' : 's'; mem.at = bad && !r.chance(k.chase) ? 999 : p.T - (mem.kind === 'e' ? 7 : 5) + Math.round(r.gauss(k.sig) * 60 + (p.id === 'molasses' ? -k.sig * 40 : 0)); const q = (v: number) => (v > 0.35 ? 1 : v < -0.35 ? -1 : 0); mem.ax = aims ? q(p.target.x / 0.29) : 0; mem.ay = aims ? q((p.target.y - 0.92) / 0.36) : 0; }
-    if (p.t > p.T * 0.45) { pad.x = mem.ax; pad.y = mem.ay; } if (p.t >= mem.at && p.t < mem.at + 3) { pad[mem.kind] = true; pad.boost = m.batT.mischief > 50 && mem.kind === 'e'; }
+    const p = m.pitch!; if (mem.p !== p) { mem.p = p; const bad = Math.abs(p.target.x) > 0.37 || Math.abs(p.target.y - 0.92) > 0.45, aims = r.chance(k.aim); mem.kind = m.o.mode === 'derby' || r.chance(0.35) ? 'e' : 's'; mem.at = bad && !r.chance(k.chase) ? 999 : p.T - (mem.kind === 'e' ? 7 : 5) + Math.round(r.gauss(k.sig * PACE) * 60 + (p.id === 'molasses' ? -k.sig * 40 : 0)); mem.ax = aims ? p.target.x + r.gauss(k.sig * 1.6) : m.aim.x; mem.ay = aims ? p.target.y + r.gauss(k.sig * 1.6) : m.aim.y; }
+    const key = (v: number) => (v > 0.035 ? 1 : v < -0.035 ? -1 : 0); if (p.t > p.T * 0.4) { pad.x = key(mem.ax - m.aim.x); pad.y = key(mem.ay - m.aim.y); } if (p.t >= mem.at && p.t < mem.at + 3) { pad[mem.kind] = true; pad.boost = m.batT.mischief > 50 && mem.kind === 'e'; }
   } else if (m.def === me && (m.phase === 'ready' || m.phase === 'windup')) {
     if (m.phase === 'ready') { if (m.pt === 1) { mem.btn = (['s', 'e', 'n', 'w'] as const)[r.int(4)]; mem.rel = 34 + Math.round(r.gauss(k.sig * 1.4) * 60); mem.tx = r.range(-0.4, 0.4); } if (m.pt > 45) pad[mem.btn] = true; } else pad[mem.btn] = m.pt < mem.rel; pad.x = Math.max(-1, Math.min(1, (mem.tx - m.pitchAim.x) * 10));
-  } else if (m.def === me && m.phase === 'live' && m.holder >= 0 && m.holdT > k.think * 60 && m.holdT % 20 < 2) { const f = m.runners.filter((q) => q.state === 'run' && q.goal !== q.p).sort((a, b) => a.p - b.p)[0]; if (f) pad[(['s', 'e', 'n', 'w'] as const)[f.goal % 4]] = true; }
+  } else if (m.def === me && m.phase === 'live' && m.holder >= 0 && m.holdT > k.think * 60 * PACE && m.holdT % 20 < 2) { const f = m.runners.filter((q) => q.state === 'run' && q.goal !== q.p).sort((a, b) => a.p - b.p)[0]; if (f) pad[(['s', 'e', 'n', 'w'] as const)[f.goal % 4]] = true; }
   return pad;
 }
 const args = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), n = args[0] ?? 40;

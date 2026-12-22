@@ -11,7 +11,8 @@ export const BASES: readonly { x: number; z: number }[] = [{ x: 0, z: 0 }, { x: 
 export const BASE_LEN = 24.04;
 export const MOUND = { x: 0, z: 15.5 };
 export const ZONE = { cx: 0, cy: 0.92, hw: 0.31, hh: 0.38 };
-export const AIM_X = 0.29, AIM_Y = 0.36;
+/** How far the batter's sight can travel from the middle, and how fast it slides, in meters and meters per second. */
+export const AIM_X = 0.4, AIM_Y = 0.46, AIM_SPEED = 1.15;
 export const RELEASE_TICK = 34, SLOPPY_TICK = 50;
 export const COST = { wallop: 25, nasty: 20, bash: 25, trip: 20, sprint: 20, cannon: 10 };
 export const RACKET_MAX = 4;
@@ -72,7 +73,7 @@ export class Match {
   wind: V3;
   // at bat
   batter!: Player; bases: (Runner | null)[] = [null, null, null];
-  aim = { x: 0, y: ZONE.cy }; pitchAim = { x: 0, y: ZONE.cy };
+  aim = { x: 0, y: ZONE.cy }; private aimHeld = 0; pitchAim = { x: 0, y: ZONE.cy };
   pick: { id: PitchId; btn: 's' | 'e' | 'n' | 'w'; brush: boolean; released: number } | null = null;
   pitch: Pitch | null = null; swing: Swing | null = null; bunt = false; duck = 0; rattled = false; shot = false; lastPitch: PitchId | null = null; repeat = 0;
   feedback: { timing: number; height: number; grade: string; at: number } | null = null;
@@ -192,7 +193,7 @@ export class Match {
       case 'pitch': this.stepPitch(); break;
       case 'live': this.stepLive(); break;
       case 'homer': this.stepHomer(skip); break;
-      case 'result': this.moveHome(); if (this.pt > (this.o.mode === 'practice' ? 50 : 62) || (skip && this.pt > 18)) this.afterResult(); break;
+      case 'result': this.moveHome(); if (this.pt > (this.o.mode === 'practice' ? 50 : 74) || (skip && this.pt > 18)) this.afterResult(); break;
       case 'side': if (this.pt > 130 || (skip && this.pt > 25)) { this.setDefense(); this.setBatter(); } break;
     }
   }
@@ -205,8 +206,10 @@ export class Match {
   // ---------------------------------------------------------------- pitcher and batter
   private commonAtBat() {
     const b = this.pads[this.bat];
-    const tx = clamp(b.x, -1, 1) * AIM_X, ty = ZONE.cy + clamp(b.y, -1, 1) * AIM_Y;
-    this.aim.x += (tx - this.aim.x) * 0.24; this.aim.y += (ty - this.aim.y) * 0.24;
+    // The sight slides while the stick is held and stays where it is left. It starts gently, so a tap is a nudge.
+    const push = Math.min(1, Math.hypot(b.x, b.y)); this.aimHeld = push > 0.05 ? this.aimHeld + 1 : 0;
+    const sp = AIM_SPEED * DT * Math.min(1, 0.45 + this.aimHeld * 0.07);
+    this.aim.x = clamp(this.aim.x + clamp(b.x, -1, 1) * sp, -AIM_X, AIM_X); this.aim.y = clamp(this.aim.y + clamp(b.y, -1, 1) * sp, ZONE.cy - AIM_Y, ZONE.cy + AIM_Y);
     this.bunt = b.w && !this.swing;
   }
 
@@ -328,8 +331,8 @@ export class Match {
   private eff() {
     const h = this.isHuman(this.bat), d = this.o.difficulty, t = this.batT;
     const tight = this.o.mode === 'derby' ? Math.max(0.4, 1 - t.derby * 0.035) : 1;
-    const w = tight * (h ? [1.5, 1.15, 0.95][d] : 1) * (0.84 + 0.03 * this.batter.con) * (t.ruckus ? 1.15 : 1) * (this.rattled ? 0.78 : 1);
-    return { win: w, rad: w, mag: h ? [0.6, 0.4, 0.2][d] * tight : 0 };
+    const w = tight * (h ? [1.5, 1.02, 0.9][d] : 1) * (0.84 + 0.03 * this.batter.con) * (t.ruckus ? 1.15 : 1) * (this.rattled ? 0.78 : 1);
+    return { win: w, rad: w, mag: h ? [0.6, 0.32, 0.12][d] * tight : 0 };
   }
   timingWindow(kind: 'contact' | 'power') { return (kind === 'contact' ? 0.1 : 0.074) * this.eff().win; }
 
@@ -736,6 +739,7 @@ export class Match {
     for (const [k, b] of [['s', 0], ['e', 1], ['n', 2], ['w', 3]] as const) if (this.pressed(s, k)) { this.buf = b; this.bufT = this.tick; }
     if (this.buf >= 0 && this.tick - this.bufT > 100) this.buf = -1;
     if (this.pressed(s, 'back') && this.holder < 0) this.switchFielder();
+    if (this.holder >= 0 && !this.pend && this.pressed(s, 'go')) { this.buf = this.smartBase(); this.bufT = this.tick; }
     if (this.holder >= 0) {
       if (this.buf >= 0 && !this.pend && this.holdT >= 5) {
         const h = this.fielders[this.holder], b = BASES[this.buf];
@@ -768,6 +772,18 @@ export class Match {
       if (g.cover >= 0) { const b = BASES[g.cover]; this.steer(g, b.x * 0.97, b.z + (g.cover === 0 ? 0.4 : g.cover === 2 ? -0.6 : 0), this.speedF(g)); return; }
       const t = l.land ?? this.ball.p; this.steer(g, g.hx + (t.x - g.hx) * 0.45, g.hz + (t.z - g.hz) * 0.45, this.speedF(g) * 0.7);
     });
+  }
+
+  /** Where a coach would yell to throw: the most valuable out that can still be made, else ahead of the lead runner. */
+  smartBase(): number {
+    const f = this.fielders[this.holder], act = this.runners.filter((r) => r.state === 'run'); let best = -1, bv = -1e9;
+    for (const r of act) {
+      const back = r.retag && r.p > r.origin, to = back ? r.origin : this.forcedTo(r) || (r.p === r.goal ? 0 : r.goal > r.p ? Math.ceil(r.p) : Math.floor(r.p)); if (!to) continue;
+      const b = BASES[to % 4], d = Math.hypot(b.x - f.x, b.z - f.z), lead = this.runEta(r, to) - (0.12 + d / this.throwSpeed(f)), v = lead > 0.04 ? 10 + to * 3 + (back || this.forcedTo(r) ? 4 : 0) : to + lead * 4;
+      if (v > bv) { bv = v; best = to % 4; }
+    }
+    if (best >= 0) return best;
+    const top = act.reduce((m, r) => Math.max(m, Math.floor(r.p + 1e-6)), 0); return top >= 3 ? 0 : top === 2 ? 3 : 2;
   }
 
   private switchFielder() {
@@ -835,7 +851,7 @@ export class Match {
       if (i === l.thrower && this.tick < l.throwT - 4 && l.throwTo >= 0) return;
       if (l.throwTo >= 0 && i !== l.receiver && this.tick < l.throwT) return;
       if (l.kind === 'hit' && l.t < 7) return;
-      const r = f.act === 'dive' ? 1.75 : f.act === 'jump' ? (f.jumpH > 2 ? 2.3 : 1.7) : 1.2 + f.pl.glv * 0.02, lo = f.act === 'jump' ? f.y - 0.4 : 0, hi = (f.act === 'dive' ? 1.7 : 2.6) + f.y;
+      const r = f.act === 'dive' ? 1.75 : f.act === 'jump' ? (f.jumpH > 2 ? 2.3 : 1.7) : 1.2 + f.pl.glv * 0.02 + (this.isHuman(this.def) ? 0.22 : 0), lo = f.act === 'jump' ? f.y - 0.4 : 0, hi = (f.act === 'dive' ? 1.7 : 2.6) + f.y;
       const d = Math.hypot(b.p.x - f.x, b.p.z - f.z);
       if (d <= r && b.p.y <= hi && b.p.y >= lo && d < bd) { bd = d; best = i; }
     });

@@ -16,7 +16,7 @@ export const KEYCAPS: Record<'solo' | 'p1' | 'p2' | 'pad', Record<Btn | 'move' |
 export function labels(m: Match, side: Side, role: Role): Partial<Record<Btn | 'move', string>> {
   if (role === 'bat') { const steal = m.runners.some((r) => r.p < 3), derby = m.o.mode === 'derby'; return { move: 'Aim', s: 'Swing', e: 'Power', w: derby ? undefined : 'Bunt', n: derby || m.o.mode === 'practice' || m.shot ? undefined : 'Call it', boost: '+ Wallop', go: steal && !derby ? 'Steal' : undefined, back: m.phase === 'pitch' && !derby ? 'Duck' : undefined }; }
   if (role === 'pitch') { const p = m.pitcher.pitches.map((i) => PITCH_INFO[i].name); return { move: 'Aim', s: p[0], e: p[1], w: p[2], n: p[3], boost: '+ Nasty', go: 'Brushback', back: m.runners.length ? 'Pick off' : undefined }; }
-  if (role === 'field') { const has = m.holder >= 0; return { move: 'Run', e: '1st', n: '2nd', w: '3rd', s: 'Home', boost: has ? 'Cannon' : 'Sprint', go: has ? undefined : 'Dive / leap', back: has ? undefined : 'Switch' }; }
+  if (role === 'field') { const has = m.holder >= 0; return { move: 'Run', e: '1st', n: '2nd', w: '3rd', s: 'Home', boost: has ? 'Cannon' : 'Sprint', go: has ? 'Smart throw' : 'Dive / leap', back: has ? undefined : 'Switch' }; }
   if (role === 'run') return { e: 'To 1st', n: 'To 2nd', w: 'To 3rd', s: 'To home', boost: 'Sprint / charge', go: 'All go', back: 'All back' };
   void side; return {};
 }
