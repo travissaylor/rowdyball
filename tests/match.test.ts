@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BASES, Match, type MatchOpts, type Runner } from '../src/sim/match';
+import { AIM_X, BASES, Match, type MatchOpts, type Runner } from '../src/sim/match';
 import { emptyPad, type Pad } from '../src/sim/types';
 import { predict, type Ball } from '../src/sim/ball';
 import { PARKS } from '../src/sim/parks';
@@ -53,6 +53,18 @@ describe('live play', () => {
     const m = new Match(opts({ human: [true, true] })), arms: string[] = [], pads = none(); pads[1].go = true;
     for (let i = 0; i < 9000 && m.teams[1].warnings < 4; i++) { const n = m.teams[1].warnings; m.step(i % 2 ? pads : none()); if (m.teams[1].warnings > n) arms.push(m.pitcher.name); }
     const [starter, relief] = [m.teams[1].team.lineup.find((p) => p.pos === 'P')!.name, m.teams[1].team.reliever.name]; expect(arms).toEqual([starter, relief, relief, relief]);
+  });
+});
+
+describe('controls', () => {
+  it('slides the sight, leaves it where it was let go, and never lets it leave its range', () => {
+    const m = new Match(opts({ human: [true, true] })), pads = none(); while (m.phase !== 'ready') m.step(none()); pads[0].x = 1; for (let i = 0; i < 12; i++) m.step(pads); const at = m.aim.x; expect(at).toBeGreaterThan(0.05); for (let i = 0; i < 40; i++) m.step(none()); expect(m.aim.x).toBe(at); for (let i = 0; i < 200; i++) m.step(pads); expect(m.aim.x).toBeCloseTo(AIM_X);
+  });
+  it('makes a tap a small nudge', () => { const m = new Match(opts({ human: [true, true] })), pads = none(); while (m.phase !== 'ready') m.step(none()); pads[0].y = 1; const y = m.aim.y; for (let i = 0; i < 3; i++) m.step(pads); expect(m.aim.y - y).toBeGreaterThan(0.01); expect(m.aim.y - y).toBeLessThan(0.05); });
+  it('smart-throws to the lead force, and to first when only the batter can be had', () => {
+    const ball = { p: { x: 0, y: 0.2, z: 14 }, v: { x: 0, y: 0, z: 0 }, bounces: 1 }, hold = (m: Match) => { m.live!.fly = false; m.live!.status = 'fair'; m.holder = 0; m.holdT = 9; Object.assign(m.fielders[0], { x: 0, z: 14 }); };
+    const a = inPlay([1], 0, ball); hold(a); a.runners.find((r) => r.origin === 1)!.goal = 2; expect(a.smartBase()).toBe(2); const b = inPlay([], 0, ball); hold(b); expect(b.smartBase()).toBe(1);
+    const go = none(); go[1].go = true; b.step(go); for (let i = 0; i < 12 && b.live!.throwTo < 0; i++) b.step(none()); expect(b.live!.throwTo).toBe(1);
   });
 });
 
